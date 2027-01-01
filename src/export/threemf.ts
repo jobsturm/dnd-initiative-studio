@@ -303,7 +303,13 @@ export async function exportBambu3MF(
         '    <metadata key="brim_type" value="no_brim"/>',
         '    <metadata key="brim_width" value="0"/>'
       );
-    } else if (!isJig) {
+    } else if (isJig) {
+      // Long narrow 185 mm jig: add a clean 5 mm outer brim for bulletproof bed adhesion
+      objFinishXml.push(
+        '    <metadata key="brim_type" value="outer_only"/>',
+        '    <metadata key="brim_width" value="5"/>'
+      );
+    } else {
       if (finish?.crispTextWalls) {
         objFinishXml.push(
           '    <metadata key="wall_generator" value="arachne"/>',

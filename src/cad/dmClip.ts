@@ -583,11 +583,14 @@ export function generateClipGluingJig(
     body = withTongues;
   }
 
-  // 6. Anti-glue-bonding through-slots directly beneath each bridge glue zone
+  // 6. Anti-glue-bonding recessed drip wells directly beneath each bridge glue zone
+  //    Leaves a 0.8 mm (4-layer) solid unbroken bottom floor for rock-solid Layer 1 adhesion
+  //    while keeping the bridge seam 2.2 mm above the trough and catching drips off the desk.
   const glueY0 = yTop + params.bridgeInset - 0.8;
   const glueY1 = yTop + params.bridgeInset + params.bridgeLength + 0.8;
   const glueLen = glueY1 - glueY0;
   const glueW = Math.min(G + 2.4, Math.max(3.0, slotW - 5.2));
+  const bottomFloor = 0.8;
 
   if (glueLen >= 3.0) {
     const glueCY = (glueY0 + glueY1) * 0.5;
@@ -595,7 +598,11 @@ export function generateClipGluingJig(
     const cuts: ManifoldSolid[] = [];
     for (let k = 0; k < nSlots; k++) {
       const bayCX = -totalW * 0.5 + endWall + k * (slotW + divWall) + slotW * 0.5;
-      cuts.push(slotCS.extrude(baseH + 1.0).translate([bayCX, glueCY, -0.5]));
+      cuts.push(
+        slotCS
+          .extrude(baseH - bottomFloor + 0.5)
+          .translate([bayCX, glueCY, bottomFloor])
+      );
     }
     safeDelete(slotCS);
 
