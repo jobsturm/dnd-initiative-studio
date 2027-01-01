@@ -4,11 +4,17 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import {
   DM_SCREEN_H,
   TabletopMiniLibrary,
+  buildInteractiveDice,
+  buildMiniBaseMesh,
   buildTabletopEnvironment,
   computeBattleGridPositions,
   computeScreenClipSlots,
   mountClipAssemblyAtOrigin,
   pickMiniIdForItem,
+  stepDicePhysics,
+  throwAllDice,
+  throwDie,
+  type DiceBody,
 } from './tabletopScene';
 import type {
   ClipParams,
@@ -36,6 +42,36 @@ export class StudioViewer {
   private controls: OrbitControls;
   private plateGroup = new THREE.Group();
   private contentGroup = new THREE.Group();
+  private diceGroup = new THREE.Group();
+  private diceBodies: DiceBody[] = [];
+  private miniTokens: THREE.Group[] = [];
+  private customMiniPositions = new Map<string, { x: number; y: number }>();
+  private raycaster = new THREE.Raycaster();
+  private dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  private pointerNdc = new THREE.Vector2();
+  private dragState:
+    | {
+        kind: 'mini';
+        token: THREE.Group;
+        itemId: string;
+        radius: number;
+        offsetX: number;
+        offsetY: number;
+      }
+    | {
+        kind: 'die';
+        body: DiceBody;
+        startClientX: number;
+        startClientY: number;
+        moved: boolean;
+        lastX: number;
+        lastY: number;
+        lastTime: number;
+        vx: number;
+        vy: number;
+      }
+    | null = null;
+  private lastFrameTime = performance.now();
   private materials: Record<1 | 2 | 3, THREE.MeshStandardMaterial>;
   private partMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
   private miniLib = new TabletopMiniLibrary();
@@ -121,6 +157,16 @@ export class StudioViewer {
 
     this.scene.add(this.plateGroup);
     this.scene.add(this.contentGroup);
+    this.scene.add(this.diceGroup);
+
+    // Initialize interactive polyhedral dice once
+    this.diceBodies = buildInteractiveDice();
+    for (const d of this.diceBodies) {
+      this.diceGroup.add(d.mesh);
+    }
+    this.diceGroup.visible = false;
+
+    this.bindPointerInteractions();
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -143,9 +189,202 @@ export class StudioViewer {
 
   private animate = () => {
     this.rafId = requestAnimationFrame(this.animate);
+    const now = performance.now();
+    const dt = Math.min(0.033, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+    if (this.isCinematicMode && this.diceBodies.length > 0) {
+      stepDicePhysics(this.diceBodies, dt);
+    }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   };
+
+  public rollDice() {
+    if (!this.isCinematicMode) return;
+    throwAllDice(this.diceBodies);
+  }
+
+  private getPointerRayHitOnPlane(e: PointerEvent, zPlane = 0): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    this.dragPlane.constant = -zPlane;
+    const hit = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.dragPlane, hit) ? hit : null;
+  }
+
+  private findMiniTokenAncestor(obj: THREE.Object3D | null): THREE.Group | null {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur.userData?.draggableMini) return cur as THREE.Group;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  private bindPointerInteractions() {
+    const dom = this.renderer.domElement;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!this.isCinematicMode || e.button !== 0) return;
+      const rect = dom.getBoundingClientRect();
+      this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+      // 1. Check dice first
+      const diceMeshes = this.diceBodies.map((d) => d.mesh);
+      const dieHits = this.raycaster.intersectObjects(diceMeshes, false);
+      if (dieHits.length > 0) {
+        const body = dieHits[0].object.userData.diceBody as DiceBody;
+        this.controls.enabled = false;
+        body.sleeping = true;
+        body.vel.set(0, 0, 0);
+        body.angVel.set(0, 0, 0);
+        this.dragState = {
+          kind: 'die',
+          body,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          moved: false,
+          lastX: body.mesh.position.x,
+          lastY: body.mesh.position.y,
+          lastTime: performance.now(),
+          vx: 0,
+          vy: 0,
+        };
+        dom.style.cursor = 'grabbing';
+        dom.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+        return;
+      }
+
+      // 2. Check draggable miniature tokens (ring + base + STL sculpt)
+      if (this.miniTokens.length > 0) {
+        const miniHits = this.raycaster.intersectObjects(this.miniTokens, true);
+        if (miniHits.length > 0) {
+          const token = this.findMiniTokenAncestor(miniHits[0].object);
+          const planeHit = this.getPointerRayHitOnPlane(e, 0);
+          if (token && planeHit) {
+            this.controls.enabled = false;
+            token.position.z = 6.5; // tactile tabletop pickup lift
+            this.dragState = {
+              kind: 'mini',
+              token,
+              itemId: String(token.userData.itemId ?? ''),
+              radius: Number(token.userData.radius ?? 14),
+              offsetX: token.position.x - planeHit.x,
+              offsetY: token.position.y - planeHit.y,
+            };
+            dom.style.cursor = 'grabbing';
+            dom.setPointerCapture(e.pointerId);
+            e.stopPropagation();
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!this.isCinematicMode) {
+        dom.style.cursor = '';
+        return;
+      }
+
+      if (this.dragState) {
+        if (this.dragState.kind === 'mini') {
+          const hit = this.getPointerRayHitOnPlane(e, 0);
+          if (hit) {
+            const r = this.dragState.radius;
+            const nx = Math.max(-196 + r, Math.min(196 - r, hit.x + this.dragState.offsetX));
+            const ny = Math.max(-146 + r, Math.min(94 - r, hit.y + this.dragState.offsetY));
+            this.dragState.token.position.x = nx;
+            this.dragState.token.position.y = ny;
+          }
+        } else if (this.dragState.kind === 'die') {
+          const distPx = Math.hypot(
+            e.clientX - this.dragState.startClientX,
+            e.clientY - this.dragState.startClientY
+          );
+          if (distPx >= 6) {
+            this.dragState.moved = true;
+            const hit = this.getPointerRayHitOnPlane(e, 24);
+            if (hit) {
+              const now = performance.now();
+              const dt = Math.max(0.008, (now - this.dragState.lastTime) / 1000);
+              const nx = Math.max(-236, Math.min(236, hit.x));
+              const ny = Math.max(-156, Math.min(92, hit.y));
+              this.dragState.vx = this.dragState.vx * 0.45 + ((nx - this.dragState.lastX) / dt) * 0.55;
+              this.dragState.vy = this.dragState.vy * 0.45 + ((ny - this.dragState.lastY) / dt) * 0.55;
+              this.dragState.lastX = nx;
+              this.dragState.lastY = ny;
+              this.dragState.lastTime = now;
+              this.dragState.body.mesh.position.set(nx, ny, 24);
+              this.dragState.body.mesh.rotation.x += 0.12;
+              this.dragState.body.mesh.rotation.y += 0.15;
+            }
+          }
+        }
+        return;
+      }
+
+      // Hover cursor check
+      const rect = dom.getBoundingClientRect();
+      this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const diceHits = this.raycaster.intersectObjects(
+        this.diceBodies.map((d) => d.mesh),
+        false
+      );
+      if (diceHits.length > 0) {
+        dom.style.cursor = 'pointer';
+        return;
+      }
+      const miniHits =
+        this.miniTokens.length > 0
+          ? this.raycaster.intersectObjects(this.miniTokens, true)
+          : [];
+      dom.style.cursor = miniHits.length > 0 ? 'grab' : '';
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!this.dragState) return;
+      const st = this.dragState;
+      this.dragState = null;
+      this.controls.enabled = true;
+      dom.style.cursor = '';
+      if (dom.hasPointerCapture(e.pointerId)) {
+        dom.releasePointerCapture(e.pointerId);
+      }
+
+      if (st.kind === 'mini') {
+        st.token.position.z = 0.1;
+        if (st.itemId) {
+          this.customMiniPositions.set(st.itemId, {
+            x: st.token.position.x,
+            y: st.token.position.y,
+          });
+        }
+      } else if (st.kind === 'die') {
+        if (!st.moved) {
+          // Simple click throws the die!
+          throwDie(st.body);
+        } else {
+          // Flick-release throws along pointer velocity
+          const vx = Math.max(-520, Math.min(520, st.vx * 0.75));
+          const vy = Math.max(-520, Math.min(520, st.vy * 0.75));
+          const speed = Math.hypot(vx, vy);
+          throwDie(st.body, vx, vy, 220 + Math.min(260, speed * 0.45));
+        }
+      }
+    };
+
+    dom.addEventListener('pointerdown', onPointerDown, true);
+    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointercancel', onPointerUp);
+  }
 
   private resize() {
     const w = this.container.clientWidth || 1;
@@ -211,6 +450,13 @@ export class StudioViewer {
 
   private setLightingMode(cinematic: boolean) {
     this.isCinematicMode = cinematic;
+    this.diceGroup.visible = cinematic;
+    if (!cinematic) {
+      this.miniTokens = [];
+      this.dragState = null;
+      this.controls.enabled = true;
+      this.renderer.domElement.style.cursor = '';
+    }
     if (cinematic) {
       this.keyLight.color.setHex(0xfff1dc);
       this.keyLight.intensity = 1.65;
@@ -504,12 +750,13 @@ export class StudioViewer {
     }
 
     // 3. If Gluing Jig scope is active, showcase the 10x jig front-and-center on the battle mat
+    this.miniTokens = [];
     if (jig) {
       const grp = this.objectToGroup(jig);
-      grp.position.set(0, -18, 0.1 - jig.bounds.min[2]);
+      grp.position.set(0, -24, 0.1 - jig.bounds.min[2]);
       this.contentGroup.add(grp);
     } else {
-      // 4. Mount user's generated Mini Base Rings + 3D STL miniatures on the battle grid
+      // 4. Mount user's generated Mini Base Rings + beveled bases + 3D STL miniatures on the battle grid
       const ringEntries = entries.filter((e) => e.ring).slice(0, 8);
       if (ringEntries.length > 0) {
         const diameters = ringEntries.map((e) => {
@@ -521,31 +768,51 @@ export class StudioViewer {
         for (let i = 0; i < Math.min(ringEntries.length, positions.length); i++) {
           const entry = ringEntries[i];
           const ringObj = entry.ring!;
-          const pos = positions[i];
+          const defaultPos = positions[i];
+          const savedPos = this.customMiniPositions.get(entry.item.id);
+          const px = savedPos ? savedPos.x : defaultPos.x;
+          const py = savedPos ? savedPos.y : defaultPos.y;
           const ringDia = diameters[i];
+          const innerDia = Math.max(16, ringDia - 4.0);
+          const baseZ = Math.max(0.8, braceHeight);
+
+          // Group ring + miniature base + STL sculpt into one draggable tabletop token!
+          const tokenGrp = new THREE.Group();
+          tokenGrp.position.set(px, py, 0.1);
+          tokenGrp.rotation.z = defaultPos.yaw;
+          tokenGrp.userData = {
+            draggableMini: true,
+            itemId: entry.item.id,
+            radius: ringDia * 0.5,
+          };
 
           const ringGrp = this.objectToGroup(ringObj);
-          ringGrp.position.set(pos.x, pos.y, 0.1 - ringObj.bounds.min[2]);
-          ringGrp.rotation.z = pos.yaw;
-          this.contentGroup.add(ringGrp);
+          ringGrp.position.set(0, 0, -ringObj.bounds.min[2]);
+          tokenGrp.add(ringGrp);
 
-          // Place matching 3D miniature STL cleanly inside the ring on top of its braces
+          // Beveled dark charcoal tabletop miniature base sitting inside the ring
+          const baseMesh = buildMiniBaseMesh(innerDia);
+          baseMesh.position.set(0, 0, baseZ);
+          tokenGrp.add(baseMesh);
+
+          // Place matching 3D miniature STL cleanly on top of the 2.8 mm miniature base
           const miniId = pickMiniIdForItem(entry.item, i, ringDia);
           const mini = this.miniLib.get(miniId);
           if (mini) {
-            const innerDia = Math.max(16, ringDia - 4.4);
-            const targetFootprint = innerDia * 0.88;
+            const targetFootprint = innerDia * 0.82;
             const scale = Math.min(3.4, Math.max(0.65, targetFootprint / mini.footprint));
 
             const miniMesh = new THREE.Mesh(mini.geometry, mini.material);
             miniMesh.scale.setScalar(scale);
-            miniMesh.position.set(pos.x, pos.y, Math.max(0.8, braceHeight) + 0.15);
-            // Face monsters/minis subtly toward the front/center of the encounter
-            miniMesh.rotation.z = pos.yaw + (i % 2 === 0 ? -0.25 : 0.25);
+            miniMesh.position.set(0, 0, baseZ + 2.75);
+            miniMesh.rotation.z = i % 2 === 0 ? -0.22 : 0.22;
             miniMesh.castShadow = true;
             miniMesh.receiveShadow = true;
-            this.contentGroup.add(miniMesh);
+            tokenGrp.add(miniMesh);
           }
+
+          this.contentGroup.add(tokenGrp);
+          this.miniTokens.push(tokenGrp);
         }
       }
     }
@@ -556,8 +823,8 @@ export class StudioViewer {
   }
 
   public fitCinematicCamera() {
-    this.controls.target.set(0, 20, 48);
-    this.camera.position.set(66, -305, 215);
+    this.controls.target.set(0, 14, 54);
+    this.camera.position.set(74, -345, 232);
     this.controls.update();
   }
 

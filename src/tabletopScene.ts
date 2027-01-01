@@ -382,11 +382,21 @@ function groundMeshToZ(mesh: THREE.Mesh, zFloor: number) {
   mesh.position.z += zFloor - box.min.z;
 }
 
-function buildDiceCluster(): THREE.Group {
-  const grp = new THREE.Group();
+export interface DiceBody {
+  mesh: THREE.Mesh;
+  radius: number;
+  vel: THREE.Vector3;
+  angVel: THREE.Vector3;
+  sleeping: boolean;
+  zFloor: number;
+}
+
+export function buildInteractiveDice(): DiceBody[] {
+  const bodies: DiceBody[] = [];
 
   const makeDie = (
     geo: THREE.BufferGeometry,
+    radius: number,
     color: number,
     pos: [number, number],
     rot: [number, number, number],
@@ -406,30 +416,229 @@ function buildDiceCluster(): THREE.Group {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     groundMeshToZ(mesh, zFloor);
-    grp.add(mesh);
+
+    const body: DiceBody = {
+      mesh,
+      radius,
+      vel: new THREE.Vector3(),
+      angVel: new THREE.Vector3(),
+      sleeping: true,
+      zFloor,
+    };
+    mesh.userData = { diceBody: body };
+    bodies.push(body);
   };
 
-  // Front-left dice cluster on wooden border & mat corner
-  makeDie(new THREE.IcosahedronGeometry(11.5, 0), 0xb81d24, [-196, -118], [0.36, 0.22, 0.4], 0.1, 0.18, 0.2); // Ruby d20
-  makeDie(new THREE.DodecahedronGeometry(10.5, 0), 0x1d4e89, [-228, -94], [0.55, 0.12, 0.8], 0.1, 0.18, 0.22); // Sapphire d12
-  makeDie(createD10Geometry(10.2, 19.0), 0x262932, [-174, -142], [1.18, 0.35, 0.6], 0.1, 0.45, 0.26); // Obsidian/steel d10
-  makeDie(new THREE.OctahedronGeometry(10.0, 0), 0x1e7a4c, [-224, -132], [0.95, 0.78, 0.2], 0.1, 0.15, 0.22); // Emerald d8
-  makeDie(new THREE.BoxGeometry(15.2, 15.2, 15.2), 0xece3cf, [-150, -150], [0, 0, 0.42], 0.1, 0.08, 0.28); // Ivory d6
-  makeDie(new THREE.TetrahedronGeometry(11.5, 0), 0x6b3fa0, [-204, -152], [0.62, 0.78, 1.1], 0.1, 0.15, 0.22); // Amethyst d4
+  // Front-left dice cluster
+  makeDie(new THREE.IcosahedronGeometry(11.5, 0), 11.0, 0xb81d24, [-196, -118], [0.36, 0.22, 0.4], 0.12, 0.18, 0.2); // Ruby d20
+  makeDie(new THREE.DodecahedronGeometry(10.5, 0), 10.2, 0x1d4e89, [-228, -94], [0.55, 0.12, 0.8], 0.12, 0.18, 0.22); // Sapphire d12
+  makeDie(createD10Geometry(10.2, 19.0), 10.0, 0x262932, [-174, -142], [1.18, 0.35, 0.6], 0.12, 0.45, 0.26); // Obsidian d10
+  makeDie(new THREE.OctahedronGeometry(10.0, 0), 9.6, 0x1e7a4c, [-224, -132], [0.95, 0.78, 0.2], 0.12, 0.15, 0.22); // Emerald d8
+  makeDie(new THREE.BoxGeometry(15.2, 15.2, 15.2), 10.2, 0xece3cf, [-150, -150], [0, 0, 0.42], 0.12, 0.08, 0.28); // Ivory d6
+  makeDie(new THREE.TetrahedronGeometry(11.5, 0), 9.6, 0x6b3fa0, [-204, -152], [0.62, 0.78, 1.1], 0.12, 0.15, 0.22); // Amethyst d4
 
-  // Front-right rolled hero gold d20 + spare d6 on the table edge
-  makeDie(new THREE.IcosahedronGeometry(11.8, 0), 0xc99c45, [196, -116], [0.36, 0.64, -0.3], 0.1, 0.68, 0.26); // Brass/gold d20
-  makeDie(new THREE.BoxGeometry(15.2, 15.2, 15.2), 0x9e1b22, [224, -92], [0, 0, -0.35], 0.1, 0.15, 0.24); // Crimson d6
+  // Front-right hero gold d20 + crimson d6
+  makeDie(new THREE.IcosahedronGeometry(11.8, 0), 11.2, 0xc99c45, [196, -116], [0.36, 0.64, -0.3], 0.12, 0.68, 0.26); // Brass/gold d20
+  makeDie(new THREE.BoxGeometry(15.2, 15.2, 15.2), 10.2, 0x9e1b22, [224, -92], [0, 0, -0.35], 0.12, 0.15, 0.24); // Crimson d6
 
-  return grp;
+  return bodies;
+}
+
+export function throwDie(body: DiceBody, vx?: number, vy?: number, vz?: number) {
+  const m = body.mesh;
+  // Aim gently toward the center of the battle mat if no custom velocity given
+  const toCenterX = -m.position.x * 0.65 + (Math.random() - 0.5) * 200;
+  const toCenterY = (-20 - m.position.y) * 0.65 + (Math.random() - 0.5) * 160;
+  body.vel.set(
+    vx ?? Math.max(-340, Math.min(340, toCenterX)),
+    vy ?? Math.max(-320, Math.min(320, toCenterY)),
+    vz ?? (360 + Math.random() * 140)
+  );
+  body.angVel.set(
+    (Math.random() - 0.5) * 18,
+    (Math.random() - 0.5) * 18,
+    (Math.random() - 0.5) * 14
+  );
+  if (m.position.z < body.radius + 2) {
+    m.position.z = body.radius + 3;
+  }
+  body.sleeping = false;
+}
+
+export function throwAllDice(bodies: DiceBody[]) {
+  bodies.forEach((b, idx) => {
+    const angle = (idx / Math.max(1, bodies.length)) * Math.PI * 0.8 - Math.PI * 0.4;
+    const speed = 170 + Math.random() * 140;
+    const side = b.mesh.position.x >= 0 ? -1 : 1;
+    throwDie(
+      b,
+      side * (110 + Math.random() * 150) + Math.sin(angle) * 60,
+      speed * 0.65 + (Math.random() - 0.5) * 120,
+      360 + Math.random() * 160
+    );
+  });
+}
+
+export function stepDicePhysics(bodies: DiceBody[], dt: number): boolean {
+  let anyActive = false;
+  const gravity = 1650; // mm/s² (cinematic tabletop scale)
+  const minX = -246;
+  const maxX = 246;
+  const minY = -166;
+  const maxY = 166;
+
+  for (const b of bodies) {
+    if (b.sleeping) continue;
+    anyActive = true;
+
+    const m = b.mesh;
+    b.vel.z -= gravity * dt;
+    m.position.x += b.vel.x * dt;
+    m.position.y += b.vel.y * dt;
+    m.position.z += b.vel.z * dt;
+
+    m.rotation.x += b.angVel.x * dt;
+    m.rotation.y += b.angVel.y * dt;
+    m.rotation.z += b.angVel.z * dt;
+
+    // Gentle air drag
+    b.vel.x *= Math.pow(0.86, dt);
+    b.vel.y *= Math.pow(0.86, dt);
+
+    // Table rim wall collisions
+    if (m.position.x - b.radius < minX) {
+      m.position.x = minX + b.radius;
+      b.vel.x = Math.abs(b.vel.x) * 0.55;
+      b.angVel.y += b.vel.x * 0.03;
+    } else if (m.position.x + b.radius > maxX) {
+      m.position.x = maxX - b.radius;
+      b.vel.x = -Math.abs(b.vel.x) * 0.55;
+      b.angVel.y += b.vel.x * 0.03;
+    }
+    if (m.position.y - b.radius < minY) {
+      m.position.y = minY + b.radius;
+      b.vel.y = Math.abs(b.vel.y) * 0.55;
+      b.angVel.x -= b.vel.y * 0.03;
+    } else if (m.position.y + b.radius > maxY) {
+      m.position.y = maxY - b.radius;
+      b.vel.y = -Math.abs(b.vel.y) * 0.55;
+      b.angVel.x -= b.vel.y * 0.03;
+    }
+
+    // DM screen front collision wall (center panel)
+    if (
+      Math.abs(m.position.x) < DM_SCREEN_CENTER_W * 0.5 + b.radius &&
+      m.position.y + b.radius > DM_SCREEN_Y - 6 &&
+      m.position.y < DM_SCREEN_Y + 6 &&
+      m.position.z < DM_SCREEN_H
+    ) {
+      m.position.y = DM_SCREEN_Y - 6 - b.radius;
+      b.vel.y = -Math.abs(b.vel.y) * 0.52;
+      b.angVel.x -= b.vel.y * 0.03;
+    }
+
+    // Exact floor collision using world Box3 min.z
+    m.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(m);
+    if (box.min.z <= b.zFloor) {
+      m.position.z += b.zFloor - box.min.z;
+      if (b.vel.z < -35) {
+        b.vel.z = -b.vel.z * 0.42;
+        b.vel.x *= 0.78;
+        b.vel.y *= 0.78;
+        b.angVel.x = b.angVel.x * 0.65 - b.vel.y * 0.025;
+        b.angVel.y = b.angVel.y * 0.65 + b.vel.x * 0.025;
+        b.angVel.z *= 0.65;
+      } else {
+        b.vel.z = 0;
+        b.vel.x *= Math.pow(0.06, dt);
+        b.vel.y *= Math.pow(0.06, dt);
+        b.angVel.multiplyScalar(Math.pow(0.04, dt));
+      }
+
+      const linSpeed = Math.hypot(b.vel.x, b.vel.y, b.vel.z);
+      const angSpeed = b.angVel.length();
+      if (linSpeed < 12 && angSpeed < 0.45 && Math.abs(b.vel.z) < 5) {
+        b.vel.set(0, 0, 0);
+        b.angVel.set(0, 0, 0);
+        groundMeshToZ(m, b.zFloor);
+        b.sleeping = true;
+      }
+    }
+  }
+
+  // Pairwise die-to-die elastic collisions
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      const a = bodies[i];
+      const b = bodies[j];
+      if (a.sleeping && b.sleeping) continue;
+      const dx = b.mesh.position.x - a.mesh.position.x;
+      const dy = b.mesh.position.y - a.mesh.position.y;
+      const dz = b.mesh.position.z - a.mesh.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const minDist = a.radius + b.radius;
+      if (dist > 0.001 && dist < minDist) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const nz = dz / dist;
+        const overlap = (minDist - dist) * 0.52;
+        a.mesh.position.x -= nx * overlap;
+        a.mesh.position.y -= ny * overlap;
+        b.mesh.position.x += nx * overlap;
+        b.mesh.position.y += ny * overlap;
+
+        const rvx = b.vel.x - a.vel.x;
+        const rvy = b.vel.y - a.vel.y;
+        const rvz = b.vel.z - a.vel.z;
+        const velAlongN = rvx * nx + rvy * ny + rvz * nz;
+        if (velAlongN < 0) {
+          const imp = -0.82 * velAlongN;
+          a.vel.x -= imp * nx;
+          a.vel.y -= imp * ny;
+          a.vel.z -= imp * nz * 0.4;
+          b.vel.x += imp * nx;
+          b.vel.y += imp * ny;
+          b.vel.z += imp * nz * 0.4;
+          a.sleeping = false;
+          b.sleeping = false;
+        }
+      }
+    }
+  }
+
+  return anyActive;
+}
+
+/**
+ * Builds a realistic beveled circular tabletop miniature base (Games Workshop / WizKids style)
+ * sized to sit cleanly inside a Mini Base Ring on top of its bottom holder braces.
+ */
+export function buildMiniBaseMesh(innerDiameter: number): THREE.Mesh {
+  const botR = Math.max(8, (innerDiameter - 0.8) * 0.5);
+  const topR = Math.max(6.5, botR - 0.9);
+  const baseH = 2.8;
+  const geo = new THREE.CylinderGeometry(topR, botR, baseH, 32);
+  // Rotate CylinderGeometry (Y-up) into Z-up and place bottom at z = 0
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, 0, baseH * 0.5);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x1c1f26,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 // --- Tabletop + 3-Panel Hinged DM Screen ---
 
-export const DM_SCREEN_Y = 114;
+export const DM_SCREEN_Y = 106;
 export const DM_SCREEN_H = 148;
 export const DM_SCREEN_CENTER_W = 256;
-export const DM_SCREEN_WING_W = 148;
+export const DM_SCREEN_WING_W = 138;
 export const DM_SCREEN_WING_ANGLE = (28 * Math.PI) / 180;
 
 export function buildTabletopEnvironment(clipGap: number): THREE.Group {
@@ -477,7 +686,7 @@ export function buildTabletopEnvironment(clipGap: number): THREE.Group {
     metalness: 0.02,
   });
   const battleMap = new THREE.Mesh(new THREE.PlaneGeometry(406.4, 254.0), mapMat);
-  battleMap.position.set(0, -14, 0.08);
+  battleMap.position.set(0, -24, 0.08);
   battleMap.receiveShadow = true;
   env.add(battleMap);
 
@@ -537,19 +746,19 @@ export function buildTabletopEnvironment(clipGap: number): THREE.Group {
   centerPanel.position.set(0, DM_SCREEN_Y, 0);
   env.add(centerPanel);
 
-  // Left wing hinged at (-DM_SCREEN_CENTER_W / 2, DM_SCREEN_Y)
+  // Left wing hinged at (-DM_SCREEN_CENTER_W / 2, DM_SCREEN_Y), folded BACK toward the DM (+Y)
   const leftPivot = new THREE.Group();
   leftPivot.position.set(-DM_SCREEN_CENTER_W * 0.5, DM_SCREEN_Y, 0);
-  leftPivot.rotation.z = DM_SCREEN_WING_ANGLE;
+  leftPivot.rotation.z = -DM_SCREEN_WING_ANGLE;
   const leftWing = makePanel(DM_SCREEN_WING_W, wingTex);
   leftWing.position.set(-DM_SCREEN_WING_W * 0.5, 0, 0);
   leftPivot.add(leftWing);
   env.add(leftPivot);
 
-  // Right wing hinged at (+DM_SCREEN_CENTER_W / 2, DM_SCREEN_Y)
+  // Right wing hinged at (+DM_SCREEN_CENTER_W / 2, DM_SCREEN_Y), folded BACK toward the DM (+Y)
   const rightPivot = new THREE.Group();
   rightPivot.position.set(DM_SCREEN_CENTER_W * 0.5, DM_SCREEN_Y, 0);
-  rightPivot.rotation.z = -DM_SCREEN_WING_ANGLE;
+  rightPivot.rotation.z = DM_SCREEN_WING_ANGLE;
   const rightWing = makePanel(DM_SCREEN_WING_W, wingTex);
   rightWing.position.set(DM_SCREEN_WING_W * 0.5, 0, 0);
   rightPivot.add(rightWing);
@@ -566,9 +775,6 @@ export function buildTabletopEnvironment(clipGap: number): THREE.Group {
     hinge.castShadow = true;
     env.add(hinge);
   }
-
-  // 4. Polyhedral D&D Dice Cluster
-  env.add(buildDiceCluster());
 
   return env;
 }
@@ -663,7 +869,7 @@ export function computeScreenClipSlots(
     });
   }
 
-  // Overflow clips onto left & right angled wings
+  // Overflow clips onto left & right angled wings (folded back toward +Y)
   for (let extra = centerMax; extra < count; extra++) {
     const idx = extra - centerMax;
     const isLeft = idx % 2 === 0;
@@ -673,10 +879,10 @@ export function computeScreenClipSlots(
 
     const hingeX = isLeft ? -DM_SCREEN_CENTER_W * 0.5 : DM_SCREEN_CENTER_W * 0.5;
     const dir = isLeft ? -1 : 1;
-    const ang = isLeft ? DM_SCREEN_WING_ANGLE : -DM_SCREEN_WING_ANGLE;
+    const ang = isLeft ? -DM_SCREEN_WING_ANGLE : DM_SCREEN_WING_ANGLE;
     slots.push({
-      x: hingeX + dir * Math.cos(ang) * distFromHinge,
-      y: DM_SCREEN_Y + dir * Math.sin(ang) * distFromHinge,
+      x: hingeX + dir * Math.cos(DM_SCREEN_WING_ANGLE) * distFromHinge,
+      y: DM_SCREEN_Y + Math.sin(DM_SCREEN_WING_ANGLE) * distFromHinge,
       rotZ: ang,
     });
   }

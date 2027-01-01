@@ -269,6 +269,9 @@ class StudioApp {
       this.config.scope !== 'rings' &&
       this.config.scope !== 'jig';
     seg.classList.toggle('hidden', !show);
+
+    const rollBtn = document.getElementById('btn-roll-dice');
+    if (rollBtn) rollBtn.classList.toggle('hidden', this.viewMode !== 'cinematic');
   }
 
   private syncSelectionBar() {
@@ -958,6 +961,10 @@ class StudioApp {
       } catch {
         window.prompt('Copy this shareable URL:', shareUrl);
       }
+    });
+
+    document.getElementById('btn-roll-dice')!.addEventListener('click', () => {
+      this.viewer.rollDice();
     });
 
     document.getElementById('btn-reset-cam')!.addEventListener('click', () => {
