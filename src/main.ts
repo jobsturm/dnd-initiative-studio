@@ -13,7 +13,7 @@ import {
   parseItemsFromJson,
   serializeItemsToJson,
 } from './urlState';
-import { StudioViewer, type ClipPose, type ViewMode } from './viewer';
+import { StudioViewer, type CinematicEntry, type ClipPose, type ViewMode } from './viewer';
 import {
   BAMBU_SWATCHES,
   ICON_META,
@@ -92,7 +92,7 @@ class StudioApp {
   private selectedId: string;
   private checkedIds = new Set<string>();
   private cloneSourceId: string | null = null;
-  private viewMode: ViewMode = 'single';
+  private viewMode: ViewMode = 'cinematic';
   private clipPose: ClipPose = 'assembled';
   private font: LoadedFont | null = null;
   private viewer: StudioViewer;
@@ -237,6 +237,7 @@ class StudioApp {
     (document.getElementById('clip-w') as HTMLInputElement).value = String(this.config.clip.clipWidth);
     (document.getElementById('clip-t') as HTMLInputElement).value = String(this.config.clip.legThickness);
     (document.getElementById('clip-gap') as HTMLInputElement).value = String(this.config.clip.clipGap);
+    this.syncScreenThicknessInputs();
     (document.getElementById('clip-back-l') as HTMLInputElement).value = String(this.config.clip.backLegLength);
     (document.getElementById('clip-front-l') as HTMLInputElement).value = String(this.config.clip.frontLegLength);
     (document.getElementById('clip-tol') as HTMLInputElement).value = String(this.config.clip.fitTolerance);
@@ -249,9 +250,24 @@ class StudioApp {
     this.updatePoseToggleVisibility();
   }
 
+  private syncScreenThicknessInputs() {
+    const val = this.config.clip.clipGap;
+    const mainInp = document.getElementById('opt-screen-thickness') as HTMLInputElement | null;
+    if (mainInp) mainInp.value = String(val);
+    const advInp = document.getElementById('clip-gap') as HTMLInputElement | null;
+    if (advInp) advInp.value = String(val);
+    document.querySelectorAll<HTMLButtonElement>('.thick-preset').forEach((btn) => {
+      const target = parseFloat(btn.dataset.thickness ?? '');
+      btn.classList.toggle('active', Number.isFinite(target) && Math.abs(target - val) < 0.05);
+    });
+  }
+
   private updatePoseToggleVisibility() {
     const seg = document.getElementById('clip-pose-seg')!;
-    const show = this.viewMode === 'single' && this.config.scope !== 'rings';
+    const show =
+      this.viewMode === 'single' &&
+      this.config.scope !== 'rings' &&
+      this.config.scope !== 'jig';
     seg.classList.toggle('hidden', !show);
   }
 
@@ -841,10 +857,31 @@ class StudioApp {
       this.scheduleRebuild(false);
     });
 
+    // DM Screen Thickness (prominent control + quick presets, synced with #clip-gap)
+    const applyScreenThickness = (v: number) => {
+      const clamped = Math.max(1.5, Math.min(15.0, v));
+      this.config.clip.clipGap = Math.round(clamped * 10) / 10;
+      this.syncScreenThicknessInputs();
+      this.scheduleRebuild(false);
+    };
+    document.getElementById('opt-screen-thickness')!.addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      if (Number.isFinite(v)) applyScreenThickness(v);
+    });
+    document.querySelectorAll<HTMLButtonElement>('.thick-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = parseFloat(btn.dataset.thickness ?? '');
+        if (Number.isFinite(v)) applyScreenThickness(v);
+      });
+    });
+
     // Numeric clip bindings
     bindNum('clip-w', (v) => (this.config.clip.clipWidth = v));
     bindNum('clip-t', (v) => (this.config.clip.legThickness = v));
-    bindNum('clip-gap', (v) => (this.config.clip.clipGap = v));
+    bindNum('clip-gap', (v) => {
+      this.config.clip.clipGap = v;
+      this.syncScreenThicknessInputs();
+    });
     bindNum('clip-back-l', (v) => (this.config.clip.backLegLength = v));
     bindNum('clip-front-l', (v) => (this.config.clip.frontLegLength = v));
     bindNum('clip-tol', (v) => (this.config.clip.fitTolerance = v));
@@ -990,17 +1027,88 @@ class StudioApp {
     return out;
   }
 
+  private pickCinematicItems(limit = 10): TrackerItem[] {
+    if (this.items.length <= limit) return this.items;
+    const selected = this.items.find((i) => i.id === this.selectedId);
+    const slice = this.items.slice(0, limit);
+    if (selected && !slice.some((i) => i.id === selected.id)) {
+      slice[slice.length - 1] = selected;
+    }
+    return slice;
+  }
+
   private rebuildPreview(refit: boolean) {
     if (!this.font) return;
     try {
       const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-      if (!selected && this.config.scope !== 'jig') {
+      if (!selected && this.config.scope !== 'jig' && this.viewMode !== 'cinematic') {
         this.viewer.showSingle([], this.clipPose, this.config.clip.clipGap, this.config.clip.legThickness, false);
         this.updateHud([], 0);
         return;
       }
 
-      if (this.viewMode === 'single') {
+      if (this.viewMode === 'cinematic') {
+        const showcaseItems = this.pickCinematicItems(10);
+        const entries: CinematicEntry[] = [];
+        const allGenerated: GeneratedObject[] = [];
+        let jigObj: GeneratedObject | undefined;
+
+        if (this.config.scope === 'jig') {
+          jigObj = generateClipGluingJig(this.config.clip, 10);
+          for (const part of jigObj.parts) part.colorHex = this.config.colors.body;
+          allGenerated.push(jigObj);
+        }
+
+        // Always render clips on the DM screen and rings on the board in cinematic view
+        // (unless scope is strictly rings-only or clips-only/bridges-only)
+        const showRings = this.config.scope === 'both' || this.config.scope === 'rings';
+        const showClips =
+          this.config.scope === 'both' ||
+          this.config.scope === 'clips' ||
+          this.config.scope === 'bridges' ||
+          this.config.scope === 'jig';
+
+        for (const item of showcaseItems) {
+          const bodyHex = item.color ?? this.config.colors.body;
+          const stamp = (obj: GeneratedObject) => {
+            for (const part of obj.parts) {
+              part.colorHex =
+                part.role === 'text'
+                  ? this.config.colors.text
+                  : part.role === 'inset'
+                    ? this.config.colors.inset
+                    : bodyHex;
+            }
+            return obj;
+          };
+          let ring: GeneratedObject | undefined;
+          if (showRings) {
+            const ringParams = resolveRingParamsForItem(item, this.config);
+            const effSize =
+              item.size ?? (this.config.miniPreset !== 'custom' ? this.config.miniPreset : undefined);
+            ring = stamp(generateMiniRing(item, ringParams, this.font, effSize));
+            allGenerated.push(ring);
+          }
+          const clipObjs = showClips
+            ? generateDmClip(item, this.config.clip, this.font).map(stamp)
+            : [];
+          allGenerated.push(...clipObjs);
+          entries.push({ item, ring, clipObjs });
+        }
+
+        this.viewer.showCinematic(
+          entries,
+          this.config.clip,
+          this.config.ring.braceHeight,
+          refit,
+          jigObj
+        );
+        const label =
+          this.config.scope === 'jig'
+            ? 'Tabletop · Gluing Jig (10×)'
+            : `Tabletop (${showcaseItems.length}/${this.items.length} shown)`;
+        this.updateHud(allGenerated, 1, label);
+      } else if (this.viewMode === 'single') {
         const objs = this.generateForItems(selected ? [selected] : []);
         this.viewer.showSingle(
           objs,

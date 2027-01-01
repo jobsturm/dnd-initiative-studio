@@ -248,11 +248,19 @@ export async function runHeadlessVerification(fontBuf: ArrayBuffer, wasmPath: st
   assertNear(jig10.bounds.max[0] - jig10.bounds.min[0], 185.2, 0.1, 'Gluing Jig X', checks);
   assertNear(jig10.bounds.max[1] - jig10.bounds.min[1], 34.0, 0.1, 'Gluing Jig Y', checks);
   assertNear(jig10.bounds.max[2] - jig10.bounds.min[2], 15.0, 0.1, 'Gluing Jig Z', checks);
-  const urlTestJig = applyUrlParams('?scope=jig', cfg, []);
-  if (urlTestJig.config.scope !== 'jig') {
-    throw new Error(`URL scope=jig failed: got ${urlTestJig.config.scope}`);
+  const urlTestJig = applyUrlParams('?scope=jig&screenThickness=4.0', cfg, []);
+  if (urlTestJig.config.scope !== 'jig' || Math.abs(urlTestJig.config.clip.clipGap - 4.0) > 0.01) {
+    throw new Error(`URL scope=jig&screenThickness=4.0 failed: ${JSON.stringify(urlTestJig.config)}`);
   }
-  checks.push('URL param scope=jig verified');
+  const urlDefault = applyUrlParams('', cfg, []);
+  if (urlDefault.viewMode !== 'cinematic') {
+    throw new Error(`Default viewMode expected 'cinematic', got '${urlDefault.viewMode}'`);
+  }
+  const shareScreenUrl = buildShareUrl('https://initiative-rings.jms.dev/', urlTestJig.config, [], 'single', 'assembled');
+  if (!shareScreenUrl.includes('screenThickness=4') || !shareScreenUrl.includes('view=single')) {
+    throw new Error(`Share URL missing screenThickness or view=single: ${shareScreenUrl}`);
+  }
+  checks.push('URL params: default viewMode=cinematic, scope=jig, and screenThickness=4.0 verified');
 
   checks.push('URL params: item=, items=, itemsJson=, global overrides, and buildShareUrl round-trip verified');
 

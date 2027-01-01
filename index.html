@@ -121,6 +121,27 @@
           </label>
 
           <label class="field">
+            <span>DM Screen Thickness (mm)</span>
+            <div class="thickness-row">
+              <input
+                type="number"
+                id="opt-screen-thickness"
+                step="0.1"
+                min="1.5"
+                max="15.0"
+                value="6.4"
+                aria-label="DM Screen Thickness in millimeters"
+              />
+              <div class="thickness-presets" role="group" aria-label="DM screen thickness presets">
+                <button type="button" class="chip-btn thick-preset" data-thickness="2.5" title="Thin card / cardstock">2.5</button>
+                <button type="button" class="chip-btn thick-preset" data-thickness="4.0" title="Standard folded cardboard">4</button>
+                <button type="button" class="chip-btn thick-preset" data-thickness="6.4" title="Thick / wooden DM screen (default)">6.4</button>
+                <button type="button" class="chip-btn thick-preset" data-thickness="10.0" title="Extra thick wood screen">10</button>
+              </div>
+            </div>
+          </label>
+
+          <label class="field">
             <span>Clip Print Style</span>
             <select id="opt-clip-style">
               <option value="two-part-flat">2-Part Flat + Snap Bridge (Recommended)</option>
@@ -256,7 +277,8 @@
       <main class="viewport-wrap">
         <div class="toolbar">
           <div class="seg" role="tablist" aria-label="View mode">
-            <button type="button" class="seg-btn active" data-view="single">Single Item</button>
+            <button type="button" class="seg-btn active" data-view="cinematic">Tabletop</button>
+            <button type="button" class="seg-btn" data-view="single">Single Item</button>
             <button type="button" class="seg-btn" data-view="plate">Full Build Plate</button>
           </div>
 

@@ -348,7 +348,7 @@ export function applyUrlParams(
     return {
       config: baseConfig,
       items: defaultItems,
-      viewMode: 'single',
+      viewMode: 'cinematic',
       clipPose: 'assembled',
       selectedIndex: 0,
       loadedFromUrl: false,
@@ -470,7 +470,7 @@ export function applyUrlParams(
   if (clipWidth !== null) config.clip.clipWidth = clipWidth;
   const clipThickness = parseNum(params.get('clipThickness'), 2.0, 8.0);
   if (clipThickness !== null) config.clip.legThickness = clipThickness;
-  const clipGap = parseNum(params.get('clipGap'), 1.5, 15.0);
+  const clipGap = parseNum(params.get('screenThickness') ?? params.get('clipGap'), 1.5, 15.0);
   if (clipGap !== null) config.clip.clipGap = clipGap;
   const bridgeTol = parseNum(params.get('bridgeTol'), 0.0, 0.5);
   if (bridgeTol !== null) config.clip.fitTolerance = bridgeTol;
@@ -515,9 +515,11 @@ export function applyUrlParams(
       ? 'plate'
       : viewRaw === 'single'
         ? 'single'
-        : hasItemsParam && items.length > 1
-          ? 'plate'
-          : 'single';
+        : viewRaw === 'cinematic' || viewRaw === 'tabletop'
+          ? 'cinematic'
+          : hasItemsParam && items.length > 1
+            ? 'plate'
+            : 'cinematic';
 
   const poseRaw = params.get('pose')?.trim().toLowerCase();
   const clipPose: ClipPose =
@@ -586,8 +588,11 @@ export function buildShareUrl(
   if (config.finish.ironingMode !== 'text-only') p.set('ironing', config.finish.ironingMode);
   if (!config.finish.crispTextWalls) p.set('crispWalls', 'false');
   if (config.ring.flushText) p.set('flushText', 'true');
+  if (Math.abs(config.clip.clipGap - 6.4) > 0.01) {
+    p.set('screenThickness', String(Number(config.clip.clipGap.toFixed(2))));
+  }
   if (config.plate.preset === 'a1-mini-180') p.set('plate', '180');
-  if (viewMode !== 'single') p.set('view', viewMode);
+  if (viewMode !== 'cinematic') p.set('view', viewMode);
   if (clipPose !== 'assembled') p.set('pose', clipPose);
 
   const defaultSize = config.miniPreset !== 'custom' ? config.miniPreset : undefined;

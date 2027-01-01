@@ -1,10 +1,32 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { ColorConfig, GeneratedObject, GeneratedPart, PlateConfig } from './types';
+import {
+  DM_SCREEN_H,
+  TabletopMiniLibrary,
+  buildTabletopEnvironment,
+  computeBattleGridPositions,
+  computeScreenClipSlots,
+  mountClipAssemblyAtOrigin,
+  pickMiniIdForItem,
+} from './tabletopScene';
+import type {
+  ClipParams,
+  ColorConfig,
+  GeneratedObject,
+  GeneratedPart,
+  PlateConfig,
+  TrackerItem,
+} from './types';
 
-export type ViewMode = 'single' | 'plate';
+export type ViewMode = 'cinematic' | 'single' | 'plate';
 export type ClipPose = 'assembled' | 'exploded' | 'flat';
+
+export interface CinematicEntry {
+  item: TrackerItem;
+  ring?: GeneratedObject;
+  clipObjs: GeneratedObject[];
+}
 
 export class StudioViewer {
   private container: HTMLElement;
@@ -16,6 +38,16 @@ export class StudioViewer {
   private contentGroup = new THREE.Group();
   private materials: Record<1 | 2 | 3, THREE.MeshStandardMaterial>;
   private partMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+  private miniLib = new TabletopMiniLibrary();
+  private lastCinematic: {
+    entries: CinematicEntry[];
+    clipParams: ClipParams;
+    braceHeight: number;
+    jig?: GeneratedObject;
+  } | null = null;
+  private isCinematicMode = false;
+  private keyLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
   private resizeObserver: ResizeObserver;
   private rafId = 0;
 
@@ -55,16 +87,18 @@ export class StudioViewer {
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 20;
     key.shadow.camera.far = 900;
-    const d = 220;
+    const d = 290;
     key.shadow.camera.left = -d;
     key.shadow.camera.right = d;
     key.shadow.camera.top = d;
     key.shadow.camera.bottom = -d;
     key.shadow.bias = -0.0005;
+    this.keyLight = key;
     this.scene.add(key);
 
     const rim = new THREE.DirectionalLight(0xb8d0ff, 0.6);
     rim.position.set(-160, 180, 120);
+    this.rimLight = rim;
     this.scene.add(rim);
 
     this.materials = {
@@ -92,6 +126,19 @@ export class StudioViewer {
     this.resizeObserver.observe(container);
     this.resize();
     this.animate();
+
+    // Preload open-licensed D&D miniature STLs asynchronously for cinematic tabletop view
+    this.miniLib.preload(() => {
+      if (this.isCinematicMode && this.lastCinematic) {
+        this.showCinematic(
+          this.lastCinematic.entries,
+          this.lastCinematic.clipParams,
+          this.lastCinematic.braceHeight,
+          false,
+          this.lastCinematic.jig
+        );
+      }
+    });
   }
 
   private animate = () => {
@@ -141,19 +188,42 @@ export class StudioViewer {
     for (const cached of this.partMaterialCache.values()) {
       if (cached === mat) return true;
     }
-    return false;
+    return this.miniLib.isSharedMaterial(mat);
   }
 
   private clearGroup(group: THREE.Group) {
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (obj.material instanceof THREE.Material && !this.isSharedMaterial(obj.material)) {
+        if (!this.miniLib.isSharedGeometry(obj.geometry)) {
+          obj.geometry.dispose();
+        }
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => {
+            if (!this.isSharedMaterial(m)) m.dispose();
+          });
+        } else if (obj.material instanceof THREE.Material && !this.isSharedMaterial(obj.material)) {
           obj.material.dispose();
         }
       }
     });
     group.clear();
+  }
+
+  private setLightingMode(cinematic: boolean) {
+    this.isCinematicMode = cinematic;
+    if (cinematic) {
+      this.keyLight.color.setHex(0xfff1dc);
+      this.keyLight.intensity = 1.65;
+      this.keyLight.position.set(140, -200, 300);
+      this.rimLight.color.setHex(0xc4d8ff);
+      this.rimLight.intensity = 0.7;
+    } else {
+      this.keyLight.color.setHex(0xffffff);
+      this.keyLight.intensity = 1.45;
+      this.keyLight.position.set(160, -140, 260);
+      this.rimLight.color.setHex(0xb8d0ff);
+      this.rimLight.intensity = 0.6;
+    }
   }
 
   private buildPlateGrid(plate: PlateConfig, plateCount: number) {
@@ -224,6 +294,7 @@ export class StudioViewer {
     plate: PlateConfig,
     refit = false
   ) {
+    this.setLightingMode(false);
     const maxPlate = objects.reduce((m, o) => Math.max(m, o.plateIndex ?? 0), 0);
     this.buildPlateGrid(plate, maxPlate + 1);
     this.clearGroup(this.contentGroup);
@@ -249,6 +320,7 @@ export class StudioViewer {
     legThickness: number,
     refit = false
   ) {
+    this.setLightingMode(false);
     this.clearGroup(this.plateGroup);
 
     const rings = objects.filter((o) => o.kind === 'ring');
@@ -397,7 +469,103 @@ export class StudioViewer {
     }
   }
 
+  public showCinematic(
+    entries: CinematicEntry[],
+    clipParams: ClipParams,
+    braceHeight: number,
+    refit = false,
+    jig?: GeneratedObject
+  ) {
+    this.lastCinematic = { entries, clipParams, braceHeight, jig };
+    this.setLightingMode(true);
+    this.clearGroup(this.plateGroup);
+    this.clearGroup(this.contentGroup);
+
+    // 1. Gaming table, 1-inch battle map, 3-panel hinged DM screen, and dice
+    const env = buildTabletopEnvironment(clipParams.clipGap);
+    this.plateGroup.add(env);
+
+    // 2. Mount user's actual DM screen clips along the top edge of the DM screen
+    const clipEntries = entries.filter((e) => e.clipObjs.length > 0).slice(0, 12);
+    if (clipEntries.length > 0) {
+      const slots = computeScreenClipSlots(clipEntries.length, clipParams.clipWidth);
+      for (let i = 0; i < Math.min(clipEntries.length, slots.length); i++) {
+        const mounted = mountClipAssemblyAtOrigin(
+          clipEntries[i].clipObjs,
+          clipParams,
+          (o) => this.objectToGroup(o)
+        );
+        if (!mounted) continue;
+        const slot = slots[i];
+        mounted.position.set(slot.x, slot.y, DM_SCREEN_H);
+        mounted.rotation.z = slot.rotZ;
+        this.contentGroup.add(mounted);
+      }
+    }
+
+    // 3. If Gluing Jig scope is active, showcase the 10x jig front-and-center on the battle mat
+    if (jig) {
+      const grp = this.objectToGroup(jig);
+      grp.position.set(0, -18, 0.1 - jig.bounds.min[2]);
+      this.contentGroup.add(grp);
+    } else {
+      // 4. Mount user's generated Mini Base Rings + 3D STL miniatures on the battle grid
+      const ringEntries = entries.filter((e) => e.ring).slice(0, 8);
+      if (ringEntries.length > 0) {
+        const diameters = ringEntries.map((e) => {
+          const r = e.ring!;
+          return Math.max(r.bounds.max[0] - r.bounds.min[0], r.bounds.max[1] - r.bounds.min[1]);
+        });
+        const positions = computeBattleGridPositions(diameters);
+
+        for (let i = 0; i < Math.min(ringEntries.length, positions.length); i++) {
+          const entry = ringEntries[i];
+          const ringObj = entry.ring!;
+          const pos = positions[i];
+          const ringDia = diameters[i];
+
+          const ringGrp = this.objectToGroup(ringObj);
+          ringGrp.position.set(pos.x, pos.y, 0.1 - ringObj.bounds.min[2]);
+          ringGrp.rotation.z = pos.yaw;
+          this.contentGroup.add(ringGrp);
+
+          // Place matching 3D miniature STL cleanly inside the ring on top of its braces
+          const miniId = pickMiniIdForItem(entry.item, i, ringDia);
+          const mini = this.miniLib.get(miniId);
+          if (mini) {
+            const innerDia = Math.max(16, ringDia - 4.4);
+            const targetFootprint = innerDia * 0.88;
+            const scale = Math.min(3.4, Math.max(0.65, targetFootprint / mini.footprint));
+
+            const miniMesh = new THREE.Mesh(mini.geometry, mini.material);
+            miniMesh.scale.setScalar(scale);
+            miniMesh.position.set(pos.x, pos.y, Math.max(0.8, braceHeight) + 0.15);
+            // Face monsters/minis subtly toward the front/center of the encounter
+            miniMesh.rotation.z = pos.yaw + (i % 2 === 0 ? -0.25 : 0.25);
+            miniMesh.castShadow = true;
+            miniMesh.receiveShadow = true;
+            this.contentGroup.add(miniMesh);
+          }
+        }
+      }
+    }
+
+    if (refit) {
+      this.fitCinematicCamera();
+    }
+  }
+
+  public fitCinematicCamera() {
+    this.controls.target.set(0, 20, 48);
+    this.camera.position.set(66, -305, 215);
+    this.controls.update();
+  }
+
   public fitCameraToContent(topDownBias = false) {
+    if (this.isCinematicMode) {
+      this.fitCinematicCamera();
+      return;
+    }
     const box = new THREE.Box3().setFromObject(this.contentGroup);
     if (box.isEmpty()) {
       this.controls.target.set(0, 0, 0);

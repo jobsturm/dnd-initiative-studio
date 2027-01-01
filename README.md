@@ -55,6 +55,7 @@ To deploy the static bundle elsewhere via `rsync`:
 DEPLOY_TARGET=user@host:/path/to/webroot/ DEPLOY_URL=https://example.com ./deploy.sh
 ```
 
-## Font License
+## Font & Model Licenses
 
-The bundled label font (`public/fonts/label-bold.ttf`) is **Nunito ExtraBold**, licensed under the SIL Open Font License 1.1. See [`public/fonts/OFL.txt`](public/fonts/OFL.txt).
+- The bundled label font (`public/fonts/label-bold.ttf`) is **Nunito ExtraBold**, licensed under the SIL Open Font License 1.1. See [`public/fonts/OFL.txt`](public/fonts/OFL.txt).
+- The 6 preview miniature STLs in `public/models/minis/` are free D&D miniatures by **Miguel Zavala (mz4250)** under Creative Commons Attribution (`CC-BY`). See [`public/models/minis/ATTRIBUTION.md`](public/models/minis/ATTRIBUTION.md).
