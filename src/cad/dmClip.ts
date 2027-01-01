@@ -409,6 +409,218 @@ export function generateClipBridge(
 }
 
 /**
+ * Builds a single-color multi-slot DM screen clip gluing jig.
+ * Clips rest on their side (20.5 mm edge vertical, open front lets any
+ * front leg length 40.5–72 mm extend freely) with:
+ *   - Symmetric bays sized to assembled thickness + 0.15 mm clearance/side
+ *   - Chamfered divider walls & flush backstop wall
+ *   - Center gap-lock tongues positioned past the bridge pocket
+ *   - Anti-glue through-slots directly beneath the bridge glue zone
+ */
+export function generateClipGluingJig(
+  params: ClipParams,
+  slots = 10,
+  id = 'clip-gluing-jig-10x'
+): GeneratedObject {
+  const { Manifold } = getManifold();
+  const nSlots = Math.max(1, Math.min(20, Math.round(slots)));
+  const T = params.legThickness;
+  const G = params.clipGap;
+  const textProud = Math.max(0, params.textProud);
+  const assembledThick = 2 * T + G;
+  const sideClearance = 0.15 + textProud;
+  const slotW = assembledThick + 2 * sideClearance;
+
+  const baseH = 3.0;
+  const wallH = 12.0;
+  const totalH = baseH + wallH;
+  const chamfer = 0.6;
+
+  const endWall = 3.6;
+  const divWall = 3.0;
+  const backWall = 4.0;
+  const bayDepth = Math.max(
+    28.0,
+    params.backLegLength + 5.0,
+    params.bridgeInset + params.bridgeLength + 9.0
+  );
+
+  const totalW = 2 * endWall + nSlots * slotW + (nSlots - 1) * divWall;
+  const totalD = backWall + bayDepth;
+  const yBack = -totalD * 0.5;
+  const yTop = yBack + backWall;
+  const yFront = totalD * 0.5;
+
+  const buildBox = (
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    minZ: number,
+    maxZ: number
+  ): ManifoldSolid => {
+    const w = maxX - minX;
+    const d = maxY - minY;
+    const h = maxZ - minZ;
+    return Manifold.cube([w, d, h], false).translate([minX, minY, minZ]);
+  };
+
+  // 1. Base plate (2.0 mm rounded outer corners)
+  const outerCS = roundedRectCS(totalW, totalD, 2.0, 12);
+  const basePlate = outerCS.extrude(baseH);
+  const outerEnvelope = outerCS.extrude(totalH + 0.5).translate([0, 0, -0.25]);
+  safeDelete(outerCS);
+
+  const frameSolids: ManifoldSolid[] = [basePlate];
+
+  // 2. Backstop wall (flush top-edge register) with 0.6 mm top inner chamfer along yTop
+  {
+    const lower = buildBox(-totalW * 0.5, totalW * 0.5, yBack, yTop, baseH - 0.5, totalH - chamfer);
+    const upper = buildBox(
+      -totalW * 0.5,
+      totalW * 0.5,
+      yBack,
+      yTop - chamfer,
+      totalH - 0.02,
+      totalH
+    );
+    const backWallSolid = Manifold.hull([lower, upper]);
+    safeDelete(lower);
+    safeDelete(upper);
+    frameSolids.push(backWallSolid);
+  }
+
+  // 3. Left and right end walls with 0.6 mm top inner chamfer on bay-facing edge (+front edge)
+  const wallY0 = yTop - 0.5;
+  {
+    const x0 = -totalW * 0.5;
+    const x1 = x0 + endWall;
+    const lower = buildBox(x0, x1, wallY0, yFront, baseH - 0.5, totalH - chamfer);
+    const upper = buildBox(x0, x1 - chamfer, wallY0, yFront - chamfer, totalH - 0.02, totalH);
+    const leftWall = Manifold.hull([lower, upper]);
+    safeDelete(lower);
+    safeDelete(upper);
+    frameSolids.push(leftWall);
+  }
+  {
+    const x1 = totalW * 0.5;
+    const x0 = x1 - endWall;
+    const lower = buildBox(x0, x1, wallY0, yFront, baseH - 0.5, totalH - chamfer);
+    const upper = buildBox(x0 + chamfer, x1, wallY0, yFront - chamfer, totalH - 0.02, totalH);
+    const rightWall = Manifold.hull([lower, upper]);
+    safeDelete(lower);
+    safeDelete(upper);
+    frameSolids.push(rightWall);
+  }
+
+  // 4. Internal divider walls with 0.6 mm top chamfer on both bay-facing edges & front edge
+  for (let i = 1; i < nSlots; i++) {
+    const x0 = -totalW * 0.5 + endWall + i * slotW + (i - 1) * divWall;
+    const x1 = x0 + divWall;
+    const lower = buildBox(x0, x1, wallY0, yFront, baseH - 0.5, totalH - chamfer);
+    const upper = buildBox(
+      x0 + chamfer,
+      x1 - chamfer,
+      wallY0,
+      yFront - chamfer,
+      totalH - 0.02,
+      totalH
+    );
+    const divSolid = Manifold.hull([lower, upper]);
+    safeDelete(lower);
+    safeDelete(upper);
+    frameSolids.push(divSolid);
+  }
+
+  const rawFrame = unionSolids(frameSolids);
+  if (frameSolids.length > 1) frameSolids.forEach((s) => safeDelete(s));
+
+  // Intersect assembled frame with outer rounded envelope for clean continuous 2 mm corner fillets
+  let body = rawFrame.intersect(outerEnvelope);
+  safeDelete(rawFrame);
+  safeDelete(outerEnvelope);
+
+  // 5. Center gap-lock tongues positioned past the bridge pocket
+  const tongueY0 = yTop + params.bridgeInset + params.bridgeLength + 1.6;
+  const tongueY1 = yTop + Math.min(bayDepth - 2.0, params.backLegLength - 0.5);
+  const tongueLen = tongueY1 - tongueY0;
+  const tongueW = Math.max(2.0, G - 0.45);
+  const tongueTaperZ = 1.2;
+
+  if (tongueLen >= 4.0) {
+    const tongueCY = (tongueY0 + tongueY1) * 0.5;
+    const capInset = Math.min(0.7, tongueW * 0.18, tongueLen * 0.18);
+    const tBaseCS = roundedRectCS(tongueW, tongueLen, Math.min(0.8, tongueW * 0.25), 10);
+    const tTopCS = roundedRectCS(
+      Math.max(1.2, tongueW - 2 * capInset),
+      Math.max(1.6, tongueLen - 2 * capInset),
+      0.4,
+      10
+    );
+
+    const tongues: ManifoldSolid[] = [];
+    for (let k = 0; k < nSlots; k++) {
+      const bayCX = -totalW * 0.5 + endWall + k * (slotW + divWall) + slotW * 0.5;
+      const lower = tBaseCS
+        .extrude(totalH - tongueTaperZ - (baseH - 0.5))
+        .translate([bayCX, tongueCY, baseH - 0.5]);
+      const upper = tTopCS
+        .extrude(0.02)
+        .translate([bayCX, tongueCY, totalH - 0.02]);
+      const tongue = Manifold.hull([lower, upper]);
+      safeDelete(lower);
+      safeDelete(upper);
+      tongues.push(tongue);
+    }
+    safeDelete(tBaseCS);
+    safeDelete(tTopCS);
+
+    const allTongues = unionSolids(tongues);
+    if (tongues.length > 1) tongues.forEach((s) => safeDelete(s));
+    const withTongues = body.add(allTongues);
+    safeDelete(body);
+    safeDelete(allTongues);
+    body = withTongues;
+  }
+
+  // 6. Anti-glue-bonding through-slots directly beneath each bridge glue zone
+  const glueY0 = yTop + params.bridgeInset - 0.8;
+  const glueY1 = yTop + params.bridgeInset + params.bridgeLength + 0.8;
+  const glueLen = glueY1 - glueY0;
+  const glueW = Math.min(G + 2.4, Math.max(3.0, slotW - 5.2));
+
+  if (glueLen >= 3.0) {
+    const glueCY = (glueY0 + glueY1) * 0.5;
+    const slotCS = roundedRectCS(glueW, glueLen, Math.min(1.2, glueW * 0.3), 10);
+    const cuts: ManifoldSolid[] = [];
+    for (let k = 0; k < nSlots; k++) {
+      const bayCX = -totalW * 0.5 + endWall + k * (slotW + divWall) + slotW * 0.5;
+      cuts.push(slotCS.extrude(baseH + 1.0).translate([bayCX, glueCY, -0.5]));
+    }
+    safeDelete(slotCS);
+
+    const allCuts = unionSolids(cuts);
+    if (cuts.length > 1) cuts.forEach((s) => safeDelete(s));
+    const slotted = body.subtract(allCuts);
+    safeDelete(body);
+    safeDelete(allCuts);
+    body = slotted;
+  }
+
+  const label = `Gluing Jig (${nSlots}x)`;
+  const parts: GeneratedPart[] = [solidToPart(body, label, 1, 'body')];
+  safeDelete(body);
+
+  return {
+    id,
+    name: `DM Clip Gluing Jig (${nSlots}x)`,
+    kind: 'clip-jig',
+    parts,
+    bounds: mergeBounds(parts.map((p) => p.bounds)),
+  };
+}
+
+/**
  * Generates DM screen initiative clip as EITHER:
  *   - 'two-part-flat': 3 flat-lying parts (Front Plate, Back Plate, Spacer Bridge)
  *                      -> textured PEI on both sides, minimal AMS swaps, zero supports!

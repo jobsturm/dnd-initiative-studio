@@ -371,6 +371,7 @@ export function applyUrlParams(
   else if (scopeRaw === 'rings' || scopeRaw === 'ring') config.scope = 'rings';
   else if (scopeRaw === 'clips' || scopeRaw === 'clip') config.scope = 'clips';
   else if (scopeRaw === 'bridges' || scopeRaw === 'bridge') config.scope = 'bridges';
+  else if (scopeRaw === 'jig' || scopeRaw === 'gluing-jig') config.scope = 'jig';
 
   // Global size preset
   const sizeRaw = params.get('size');

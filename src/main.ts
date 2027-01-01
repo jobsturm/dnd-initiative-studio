@@ -2,7 +2,7 @@ import './styles.css';
 import { initManifold } from './cad/engine';
 import { loadFont, type LoadedFont } from './cad/text';
 import { generateMiniRing } from './cad/miniRing';
-import { generateClipBridge, generateDmClip } from './cad/dmClip';
+import { generateClipBridge, generateClipGluingJig, generateDmClip } from './cad/dmClip';
 import { layoutOnPlates } from './cad/plateLayout';
 import { iconSvgMarkup } from './cad/icons';
 import { exportBambu3MF, triggerDownload } from './export/threemf';
@@ -945,6 +945,14 @@ class StudioApp {
     const out: GeneratedObject[] = [];
     const scope = this.config.scope;
 
+    if (scope === 'jig') {
+      const jig = generateClipGluingJig(this.config.clip, 10);
+      for (const part of jig.parts) {
+        part.colorHex = this.config.colors.body;
+      }
+      return [jig];
+    }
+
     for (const item of items) {
       const bodyHex = item.color ?? this.config.colors.body;
       const stampColors = (obj: GeneratedObject) => {
@@ -986,14 +994,14 @@ class StudioApp {
     if (!this.font) return;
     try {
       const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-      if (!selected) {
+      if (!selected && this.config.scope !== 'jig') {
         this.viewer.showSingle([], this.clipPose, this.config.clip.clipGap, this.config.clip.legThickness, false);
         this.updateHud([], 0);
         return;
       }
 
       if (this.viewMode === 'single') {
-        const objs = this.generateForItems([selected]);
+        const objs = this.generateForItems(selected ? [selected] : []);
         this.viewer.showSingle(
           objs,
           this.clipPose,
@@ -1001,13 +1009,17 @@ class StudioApp {
           this.config.clip.legThickness,
           refit
         );
-        this.updateHud(objs, 1, selected.label);
+        this.updateHud(objs, 1, this.config.scope === 'jig' ? 'Gluing Jig (10×)' : selected!.label);
       } else {
         const allObjs = this.generateForItems(this.items);
         const plates = layoutOnPlates(allObjs, this.config.plate);
         const flat = plates.flatMap((p) => p.objects);
         this.viewer.showPlate(flat, this.config.plate, refit);
-        this.updateHud(flat, plates.length, `${this.items.length} items`);
+        this.updateHud(
+          flat,
+          plates.length,
+          this.config.scope === 'jig' ? 'Gluing Jig (10×)' : `${this.items.length} items`
+        );
       }
     } catch (err) {
       console.error('Preview rebuild failed:', err);
@@ -1114,6 +1126,10 @@ class StudioApp {
         .replace(/[^a-zA-Z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '') || 'item';
 
+    if (this.config.scope === 'jig') {
+      return `DND-initiative-clip-gluing-jig-10x-${this.resolveColorName(this.config.colors.body)}.${ext}`;
+    }
+
     const typePart =
       this.config.scope === 'rings'
         ? items.length > 1
@@ -1162,21 +1178,24 @@ class StudioApp {
 
   private async exportSingle3MF() {
     const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-    if (!selected || !this.font) return;
+    if ((!selected && this.config.scope !== 'jig') || !this.font) return;
     const btn = document.getElementById('btn-export-single') as HTMLButtonElement;
     btn.disabled = true;
     try {
-      const objs = this.generateForItems([selected]);
+      const targetItems = selected ? [selected] : [];
+      const objs = this.generateForItems(targetItems);
       const plates = layoutOnPlates(objs, this.config.plate);
       const packed = plates.flatMap((p) => p.objects);
       const bytes = await exportBambu3MF(
         packed,
         this.config.colors,
         this.config.plate,
-        `D&D Tracker ${selected.label}`,
+        this.config.scope === 'jig'
+          ? 'D&D Clip Gluing Jig (10x)'
+          : `D&D Tracker ${selected!.label}`,
         this.config.finish
       );
-      const fname = this.buildExportFilename([selected], '3mf');
+      const fname = this.buildExportFilename(targetItems, '3mf');
       triggerDownload(bytes, fname, 'model/3mf');
       this.showToast(`Exported ${fname}`);
     } finally {
@@ -1185,7 +1204,7 @@ class StudioApp {
   }
 
   private async exportBatch3MF() {
-    if (this.items.length === 0 || !this.font) return;
+    if ((this.items.length === 0 && this.config.scope !== 'jig') || !this.font) return;
     const btn = document.getElementById('btn-export-batch') as HTMLButtonElement;
     const orig = btn.textContent;
     btn.disabled = true;
@@ -1200,7 +1219,9 @@ class StudioApp {
         packed,
         this.config.colors,
         this.config.plate,
-        `D&D Trackers (${this.items.length} items)`,
+        this.config.scope === 'jig'
+          ? 'D&D Clip Gluing Jig (10x)'
+          : `D&D Trackers (${this.items.length} items)`,
         this.config.finish
       );
       const fname = this.buildExportFilename(this.items, '3mf');
@@ -1217,12 +1238,13 @@ class StudioApp {
 
   private exportSingleSTL() {
     const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-    if (!selected || !this.font) return;
-    const objs = this.generateForItems([selected]);
+    if ((!selected && this.config.scope !== 'jig') || !this.font) return;
+    const targetItems = selected ? [selected] : [];
+    const objs = this.generateForItems(targetItems);
     const plates = layoutOnPlates(objs, this.config.plate);
     const packed = plates.flatMap((p) => p.objects);
     const bytes = exportBinarySTL(packed);
-    const fname = this.buildExportFilename([selected], 'stl');
+    const fname = this.buildExportFilename(targetItems, 'stl');
     triggerDownload(bytes, fname, 'model/stl');
     this.showToast(`Exported ${fname}`);
   }

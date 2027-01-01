@@ -1,7 +1,7 @@
 import { initManifold } from './cad/engine';
 import { parseFontBuffer } from './cad/text';
 import { generateMiniRing } from './cad/miniRing';
-import { generateDmClip } from './cad/dmClip';
+import { generateClipGluingJig, generateDmClip } from './cad/dmClip';
 import { layoutOnPlates } from './cad/plateLayout';
 import { exportBambu3MF } from './export/threemf';
 import {
@@ -241,6 +241,18 @@ export async function runHeadlessVerification(fontBuf: ArrayBuffer, wasmPath: st
     throw new Error('JSON bare array import failed');
   }
   checks.push('JSON export/import: wrapped {version, items} round-trip and bare array template import verified');
+
+  // Gluing Jig (10x) verification
+  const jig10 = generateClipGluingJig(cfg.clip, 10);
+  assertAllManifold([jig10], 'DM Clip Gluing Jig (10x)', checks);
+  assertNear(jig10.bounds.max[0] - jig10.bounds.min[0], 185.2, 0.1, 'Gluing Jig X', checks);
+  assertNear(jig10.bounds.max[1] - jig10.bounds.min[1], 34.0, 0.1, 'Gluing Jig Y', checks);
+  assertNear(jig10.bounds.max[2] - jig10.bounds.min[2], 15.0, 0.1, 'Gluing Jig Z', checks);
+  const urlTestJig = applyUrlParams('?scope=jig', cfg, []);
+  if (urlTestJig.config.scope !== 'jig') {
+    throw new Error(`URL scope=jig failed: got ${urlTestJig.config.scope}`);
+  }
+  checks.push('URL param scope=jig verified');
 
   checks.push('URL params: item=, items=, itemsJson=, global overrides, and buildShareUrl round-trip verified');
 

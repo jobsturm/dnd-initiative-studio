@@ -259,9 +259,11 @@ export class StudioViewer {
         o.kind === 'clip-bridge'
     );
     const clipsOnePiece = objects.filter((o) => o.kind === 'clip-onepiece');
+    const jigs = objects.filter((o) => o.kind === 'clip-jig');
 
     const hasRing = rings.length > 0;
     const hasClip = clipsTwoPart.length > 0 || clipsOnePiece.length > 0;
+    const hasJig = jigs.length > 0;
 
     // Dynamic spacing so Large / Huge / Gargantuan rings never collide with the clip preview
     const ringW = hasRing
@@ -270,14 +272,20 @@ export class StudioViewer {
     const ringD = hasRing
       ? Math.max(...rings.map((r) => r.bounds.max[1] - r.bounds.min[1]))
       : 0;
+    const jigW = hasJig
+      ? Math.max(...jigs.map((j) => j.bounds.max[0] - j.bounds.min[0]))
+      : 0;
+    const jigD = hasJig
+      ? Math.max(...jigs.map((j) => j.bounds.max[1] - j.bounds.min[1]))
+      : 0;
     const clipW = hasClip ? (pose === 'flat' ? 56 : 24) : 0;
     const gap = hasRing && hasClip ? 12 : 0;
     const totalW = ringW + gap + clipW;
     const ringOffsetX = hasRing && hasClip ? -totalW * 0.5 + ringW * 0.5 : 0;
     const clipOffsetX = hasRing && hasClip ? totalW * 0.5 - clipW * 0.5 : 0;
 
-    // Scale circular studio mat & grid smoothly for larger bases (up to 104 mm+ Gargantuan)
-    const maxDim = Math.max(totalW, ringD, 80);
+    // Scale circular studio mat & grid smoothly for larger bases (up to 104 mm+ Gargantuan or 185 mm jig)
+    const maxDim = Math.max(totalW, ringD, jigW, jigD, 80);
     const matRadius = Math.max(58, maxDim * 0.62);
     const gridSize = Math.ceil((matRadius * 1.72) / 20) * 20;
     const matGeo = new THREE.CylinderGeometry(matRadius, matRadius + 2, 0.8, 64);
@@ -376,6 +384,12 @@ export class StudioViewer {
         );
         this.contentGroup.add(clipRoot);
       }
+    }
+
+    for (const j of jigs) {
+      const grp = this.objectToGroup(j);
+      grp.position.set(0, 0, -j.bounds.min[2]);
+      this.contentGroup.add(grp);
     }
 
     if (refit) {

@@ -269,13 +269,14 @@ export async function exportBambu3MF(
         : [];
 
     const isBridge = obj.kind === 'clip-bridge';
+    const isJig = obj.kind === 'clip-jig';
 
     const partSettingsXml = obj.parts
       .map((part, pIdx) => {
         const pid = partIds[pIdx];
         const faceCount = part.mesh.indices.length / 3;
         const partIron =
-          finish?.ironingMode === 'text-only' && part.role === 'text'
+          !isJig && finish?.ironingMode === 'text-only' && part.role === 'text'
             ? ironingXml('      ')
             : [];
         return [
@@ -302,7 +303,7 @@ export async function exportBambu3MF(
         '    <metadata key="brim_type" value="no_brim"/>',
         '    <metadata key="brim_width" value="0"/>'
       );
-    } else {
+    } else if (!isJig) {
       if (finish?.crispTextWalls) {
         objFinishXml.push(
           '    <metadata key="wall_generator" value="arachne"/>',
