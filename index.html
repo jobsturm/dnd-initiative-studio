@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>D&amp;D Initiative Studio — Parametric 3MF Generator</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23d92626' stroke-width='4'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-weight='bold' font-size='13' fill='%23f4f4f1'%3E20%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <header class="brand">
+          <div class="brand-mark">d20</div>
+          <div>
+            <h1>D&amp;D Initiative Studio</h1>
+            <p>Browser-side CAD &amp; Bambu AMS .3mf</p>
+          </div>
+        </header>
+
+        <section class="panel">
+          <div class="panel-title">Quick Presets</div>
+          <div class="btn-row">
+            <button type="button" class="chip-btn" id="preset-10-30">10–30 Enemies</button>
+            <button type="button" class="chip-btn" id="preset-1-9">1–9</button>
+            <button type="button" class="chip-btn" id="preset-party">Party &amp; Lair</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title-row">
+            <span class="panel-title">Items (<span id="item-count">0</span>)</span>
+            <div class="header-actions">
+              <button type="button" class="text-btn accent" id="btn-open-clone-selected" title="Bulk add or clone items with ${n}">+ Bulk Add</button>
+              <button type="button" class="text-btn" id="btn-open-json" title="Copy, paste, import, or download list as JSON">JSON</button>
+              <button type="button" class="text-btn danger" id="btn-clear-items">Clear</button>
+            </div>
+          </div>
+          <div class="bulk-add">
+            <input
+              type="text"
+              id="bulk-input"
+              placeholder="Add range or labels: e.g. 10-30, A-D, Lair, Louisa"
+              aria-label="Add range or comma-separated labels"
+            />
+            <button type="button" class="primary-sm" id="btn-bulk-add">Add</button>
+          </div>
+
+          <div class="multi-edit-box" id="multi-edit-box">
+            <div class="me-head">
+              <label class="me-select-all">
+                <input type="checkbox" id="chk-select-all" />
+                <span>Select all</span>
+              </label>
+              <span class="me-sel-count" id="sel-count">0 selected</span>
+              <div class="me-head-spacer"></div>
+              <button type="button" class="text-btn danger" id="btn-delete-selected" disabled>Delete selected</button>
+            </div>
+            <div class="me-grid">
+              <div class="me-control">
+                <input type="text" id="me-prefix" placeholder="Prefix (e.g. Goblin )" aria-label="Prefix name" />
+                <button type="button" class="chip-btn me-apply" id="btn-me-prefix" disabled>Prefix</button>
+              </div>
+              <div class="me-control">
+                <select id="me-size" aria-label="Set size for selected">
+                  <option value="medium">Medium (25 mm)</option>
+                  <option value="large">Large (50 mm)</option>
+                  <option value="huge">Huge (75 mm)</option>
+                  <option value="gargantuan">Gargantuan (100 mm)</option>
+                </select>
+                <button type="button" class="chip-btn me-apply" id="btn-me-size" disabled>Set Size</button>
+              </div>
+              <div class="me-control me-color-control">
+                <input type="color" id="me-color" value="#2c8c56" aria-label="Set color for selected" />
+                <div class="swatches me-swatches" id="me-swatches"></div>
+                <button type="button" class="chip-btn me-apply" id="btn-me-color" disabled>Color</button>
+                <button type="button" class="text-btn me-apply" id="btn-me-color-reset" title="Reset selected to default AMS 1 color" disabled>Reset</button>
+              </div>
+              <div class="me-control">
+                <select id="me-icon" aria-label="Set logo for selected"></select>
+                <button type="button" class="chip-btn me-apply" id="btn-me-icon" disabled>Set Logo</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="items-col-head">
+            <span></span>
+            <span></span>
+            <span>Label (supports <code>${n}</code>)</span>
+            <span>Color</span>
+            <span>Size</span>
+            <span>Logo</span>
+            <span></span>
+            <span></span>
+          </div>
+          <div id="items-list" class="items-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">Pieces &amp; Print Style</div>
+
+          <label class="field">
+            <span>Export Scope</span>
+            <select id="opt-scope">
+              <option value="both">Both — Mini Rings &amp; DM Clips</option>
+              <option value="rings">Mini Base Rings Only</option>
+              <option value="clips">DM Screen Clips Only</option>
+              <option value="bridges">DM Clip Divider Bridges Only</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Mini Base Size</span>
+            <select id="opt-mini-preset">
+              <option value="medium">Medium — 25 mm / 1" (OD 27.7 mm)</option>
+              <option value="large">Large — 50 mm / 2" (OD 53.2 mm)</option>
+              <option value="huge">Huge — 75 mm / 3" (OD 78.6 mm)</option>
+              <option value="gargantuan">Gargantuan / Gigantic — 100 mm / 4" (OD 104 mm)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Clip Print Style</span>
+            <select id="opt-clip-style">
+              <option value="two-part-flat">2-Part Flat + Snap Bridge (Recommended)</option>
+              <option value="one-piece-side">1-Piece U-Clip (No Assembly)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Clip Colors</span>
+            <select id="opt-clip-colors">
+              <option value="two-color">2-Color (Red numbered style)</option>
+              <option value="three-color">3-Color (Blue Louisa style)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Clip Layout</span>
+            <select id="opt-clip-layout">
+              <option value="auto">Auto (≤3 chars: top text, &gt;3: long name)</option>
+              <option value="number-icon">Number Top + Big Icon</option>
+              <option value="icon-name">Icon Top + Lengthwise Name</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Surface Finish (Bambu Studio)</span>
+            <select id="opt-ironing">
+              <option value="text-only">Iron Text &amp; Icons (PLA Matte: 65 mm/s · 20%)</option>
+              <option value="all-top">Iron All Top Surfaces (65 mm/s · 20%)</option>
+              <option value="off">No Ironing</option>
+            </select>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="opt-crisp-walls" checked />
+            <span>Arachne walls + 0.34 mm top lines (crisp text)</span>
+          </label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">AMS Filament Colors</div>
+          <div class="color-slots">
+            <div class="color-slot">
+              <div class="color-slot-head">
+                <span class="slot-badge">AMS 1</span>
+                <span class="slot-name">Ring &amp; Clip Frame</span>
+                <input type="color" id="color-body" value="#d92626" />
+              </div>
+              <div class="swatches" data-target="body"></div>
+            </div>
+            <div class="color-slot">
+              <div class="color-slot-head">
+                <span class="slot-badge">AMS 2</span>
+                <span class="slot-name">Text &amp; Icon</span>
+                <input type="color" id="color-text" value="#f4f4f1" />
+              </div>
+              <div class="swatches" data-target="text"></div>
+            </div>
+            <div class="color-slot" id="slot-inset-wrap">
+              <div class="color-slot-head">
+                <span class="slot-badge">AMS 3</span>
+                <span class="slot-name">Clip Inset Panel</span>
+                <input type="color" id="color-inset" value="#1d2b4f" />
+              </div>
+              <div class="swatches" data-target="inset"></div>
+            </div>
+          </div>
+        </section>
+
+        <details class="panel accordion">
+          <summary class="panel-title">Measurements &amp; Fit (Scan Defaults)</summary>
+
+          <div class="sub-group">
+            <div class="sub-title">Mini Base Ring</div>
+            <div class="grid-2">
+              <label class="field-num"><span>Ring OD (mm)</span><input type="number" id="ring-od" step="0.1" min="15" max="150" /></label>
+              <label class="field-num"><span>Wall (mm)</span><input type="number" id="ring-wall" step="0.1" min="1.0" max="4.0" /></label>
+              <label class="field-num"><span>Ring H (mm)</span><input type="number" id="ring-h" step="0.1" min="1.5" max="8.0" /></label>
+              <label class="field-num"><span>Text H (mm)</span><input type="number" id="ring-text-h" step="0.1" min="0.2" max="3.0" /></label>
+              <label class="field-num"><span>Brace H (mm)</span><input type="number" id="ring-brace-h" step="0.1" min="0.0" max="4.0" /></label>
+              <label class="field-num"><span>Tab Ext. (mm)</span><input type="number" id="ring-tab-ext" step="0.1" min="2.0" max="10.0" /></label>
+              <label class="field-num"><span>Font Size</span><input type="number" id="ring-font" step="0.1" min="2.5" max="9.0" /></label>
+              <label class="field-num"><span>Top Gap (mm)</span><input type="number" id="ring-top-gap" step="0.1" min="1.5" max="20.0" /></label>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="ring-flush-text" />
+              <span>Flush inlay text (flat top at Ring H)</span>
+            </label>
+          </div>
+
+          <div class="sub-group">
+            <div class="sub-title">DM Screen Clip</div>
+            <div class="grid-2">
+              <label class="field-num"><span>Width (mm)</span><input type="number" id="clip-w" step="0.1" min="14" max="35" /></label>
+              <label class="field-num"><span>Leg Thick (mm)</span><input type="number" id="clip-t" step="0.1" min="2.0" max="8.0" /></label>
+              <label class="field-num"><span>Clip Gap (mm)</span><input type="number" id="clip-gap" step="0.1" min="1.5" max="15.0" /></label>
+              <label class="field-num"><span>Back Leg (mm)</span><input type="number" id="clip-back-l" step="0.5" min="18" max="50" /></label>
+              <label class="field-num"><span>Front Leg (mm)</span><input type="number" id="clip-front-l" step="0.5" min="30" max="80" /></label>
+              <label class="field-num"><span>Bridge Tol.</span><input type="number" id="clip-tol" step="0.05" min="0.0" max="0.5" /></label>
+              <label class="field-num"><span>Recess (mm)</span><input type="number" id="clip-recess" step="0.1" min="0.2" max="1.2" /></label>
+              <label class="field-num"><span>Text Proud</span><input type="number" id="clip-proud" step="0.1" min="0.0" max="1.0" /></label>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="clip-front-auto" checked />
+              <span>Auto-extend front leg for longer names</span>
+            </label>
+          </div>
+
+          <div class="sub-group">
+            <div class="sub-title">Ironing Tuning (PLA Matte)</div>
+            <div class="grid-2">
+              <label class="field-num"><span>Speed (mm/s)</span><input type="number" id="fin-iron-speed" step="5" min="15" max="150" /></label>
+              <label class="field-num"><span>Flow (%)</span><input type="number" id="fin-iron-flow" step="1" min="5" max="45" /></label>
+              <label class="field-num"><span>Spacing (mm)</span><input type="number" id="fin-iron-spacing" step="0.01" min="0.08" max="0.3" /></label>
+            </div>
+          </div>
+
+          <div class="sub-group">
+            <div class="sub-title">Build Plate</div>
+            <label class="field">
+              <span>Printer Plate</span>
+              <select id="opt-plate">
+                <option value="bambu-256">Bambu X1 / P1 / A1 (256 × 256 mm)</option>
+                <option value="a1-mini-180">Bambu A1 Mini (180 × 180 mm)</option>
+              </select>
+            </label>
+            <button type="button" class="chip-btn full" id="btn-reset-defaults">
+              Reset to Verified Scan Defaults
+            </button>
+          </div>
+        </details>
+      </aside>
+
+      <main class="viewport-wrap">
+        <div class="toolbar">
+          <div class="seg" role="tablist" aria-label="View mode">
+            <button type="button" class="seg-btn active" data-view="single">Single Item</button>
+            <button type="button" class="seg-btn" data-view="plate">Full Build Plate</button>
+          </div>
+
+          <div class="seg" id="clip-pose-seg" aria-label="Clip preview pose">
+            <button type="button" class="seg-btn active" data-pose="assembled">Assembled</button>
+            <button type="button" class="seg-btn" data-pose="exploded">Exploded</button>
+            <button type="button" class="seg-btn" data-pose="flat">Flat on Bed</button>
+          </div>
+
+          <div class="toolbar-spacer"></div>
+          <button type="button" class="chip-btn" id="btn-copy-link" title="Copy shareable URL with current list &amp; settings">Copy Link</button>
+          <button type="button" class="chip-btn" id="btn-reset-cam">Reset View</button>
+        </div>
+
+        <div id="viewport" class="viewport">
+          <div id="loading-overlay" class="loading-overlay">
+            <div class="spinner"></div>
+            <span id="loading-text">Loading Manifold 3D WASM &amp; font…</span>
+          </div>
+        </div>
+
+        <footer class="hud-bar">
+          <div class="stats">
+            <span class="stat-pill" id="stat-item">—</span>
+            <span class="stat-pill ok" id="stat-manifold">Manifold OK</span>
+            <span class="stat-pill" id="stat-dims">—</span>
+            <span class="stat-pill" id="stat-plates">—</span>
+            <span class="stat-pill" id="stat-swaps">—</span>
+          </div>
+          <div class="export-actions">
+            <button type="button" class="secondary-btn" id="btn-export-stl" title="Export current item as single-color binary STL">
+              STL
+            </button>
+            <button type="button" class="secondary-btn" id="btn-export-single">
+              Export Item .3mf
+            </button>
+            <button type="button" class="primary-btn" id="btn-export-batch">
+              Export Batch .3mf
+            </button>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <dialog id="clone-dialog" class="clone-dialog">
+      <form method="dialog" id="clone-form" class="clone-form">
+        <div class="clone-head">
+          <h2>Bulk Add</h2>
+          <button type="button" class="text-btn" id="btn-clone-cancel">&times;</button>
+        </div>
+        <p class="clone-hint" id="clone-hint-text">
+          Use <code>${n}</code> anywhere in the text to auto-number items.
+        </p>
+
+        <label class="field">
+          <span>Text template</span>
+          <input type="text" id="clone-template" placeholder="e.g. Goblin ${n}" maxlength="24" required />
+        </label>
+
+        <div class="grid-2">
+          <label class="field-num">
+            <span>How many</span>
+            <input type="number" id="clone-count" min="1" max="100" value="5" required />
+          </label>
+          <label class="field-num">
+            <span>Start at (<code>${n}</code>)</span>
+            <input type="number" id="clone-start" min="0" max="9999" value="1" required />
+          </label>
+        </div>
+
+        <div class="grid-3">
+          <label class="field-num">
+            <span>Size</span>
+            <select id="clone-size">
+              <option value="medium">Medium (25 mm)</option>
+              <option value="large">Large (50 mm)</option>
+              <option value="huge">Huge (75 mm)</option>
+              <option value="gargantuan">Gargantuan (100 mm)</option>
+            </select>
+          </label>
+          <label class="field-num">
+            <span>Logo</span>
+            <select id="clone-icon"></select>
+          </label>
+          <label class="field-num">
+            <span>Color</span>
+            <input type="color" id="clone-color" value="#d92626" class="bulk-color-input" />
+          </label>
+        </div>
+
+        <label class="check-row" id="clone-replace-wrap">
+          <input type="checkbox" id="clone-replace" />
+          <span>Replace the original item</span>
+        </label>
+
+        <div class="clone-preview-box">
+          <span class="clone-preview-label">Preview</span>
+          <div id="clone-preview" class="clone-preview-text">—</div>
+        </div>
+
+        <div class="clone-actions">
+          <button type="button" class="secondary-btn" id="btn-clone-cancel-2">Cancel</button>
+          <button type="submit" class="primary-btn" id="btn-clone-confirm">Add Items</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="json-dialog" class="clone-dialog json-dialog">
+      <div class="clone-form">
+        <div class="clone-head">
+          <h2>List JSON</h2>
+          <button type="button" class="text-btn" id="btn-json-close">&times;</button>
+        </div>
+        <p class="clone-hint">
+          Copy this JSON, or paste a JSON array / <code>{"items":[...]}</code> below and click <strong>Apply JSON</strong> (supports <code>${n}</code>, <code>count</code>, <code>start</code>, color names &amp; hex).
+        </p>
+        <textarea id="json-textarea" class="json-textarea" rows="13" spellcheck="false" aria-label="Items JSON"></textarea>
+        <div id="json-error" class="json-error"></div>
+        <div class="json-actions">
+          <div class="json-actions-left">
+            <button type="button" class="chip-btn" id="btn-json-copy">Copy</button>
+            <button type="button" class="chip-btn" id="btn-json-download">Download .json</button>
+            <button type="button" class="chip-btn" id="btn-json-load-file">Load file…</button>
+            <input type="file" id="import-json-file" accept=".json,application/json" style="display:none" />
+          </div>
+          <div class="json-actions-right">
+            <button type="button" class="secondary-btn" id="btn-json-cancel">Cancel</button>
+            <button type="button" class="primary-btn" id="btn-json-apply">Apply JSON</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
