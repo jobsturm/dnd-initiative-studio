@@ -79,7 +79,7 @@ export class StudioViewer {
     entries: CinematicEntry[];
     clipParams: ClipParams;
     braceHeight: number;
-    jig?: GeneratedObject;
+    showcaseObjs?: GeneratedObject[];
   } | null = null;
   private isCinematicMode = false;
   private keyLight!: THREE.DirectionalLight;
@@ -181,7 +181,7 @@ export class StudioViewer {
           this.lastCinematic.clipParams,
           this.lastCinematic.braceHeight,
           false,
-          this.lastCinematic.jig
+          this.lastCinematic.showcaseObjs
         );
       }
     });
@@ -577,7 +577,12 @@ export class StudioViewer {
         o.kind === 'clip-bridge'
     );
     const clipsOnePiece = objects.filter((o) => o.kind === 'clip-onepiece');
-    const jigs = objects.filter((o) => o.kind === 'clip-jig');
+    const jigs = objects.filter(
+      (o) =>
+        o.kind === 'clip-jig' ||
+        o.kind === 'storage-tray' ||
+        o.kind === 'storage-lid'
+    );
 
     const hasRing = rings.length > 0;
     const hasClip = clipsTwoPart.length > 0 || clipsOnePiece.length > 0;
@@ -704,9 +709,21 @@ export class StudioViewer {
       }
     }
 
+    const trayObj = jigs.find((o) => o.kind === 'storage-tray');
+    const lidObj = jigs.find((o) => o.kind === 'storage-lid');
     for (const j of jigs) {
       const grp = this.objectToGroup(j);
-      grp.position.set(0, 0, -j.bounds.min[2]);
+      if (j === lidObj && trayObj) {
+        const trayH = trayObj.bounds.max[2] - trayObj.bounds.min[2];
+        if (pose === 'flat') {
+          const w = trayObj.bounds.max[0] - trayObj.bounds.min[0];
+          grp.position.set(w + 14, 0, -j.bounds.min[2]);
+        } else {
+          grp.position.set(0, 0, trayH + (pose === 'exploded' ? 22 : 12) - j.bounds.min[2]);
+        }
+      } else {
+        grp.position.set(0, 0, -j.bounds.min[2]);
+      }
       this.contentGroup.add(grp);
     }
 
@@ -720,9 +737,9 @@ export class StudioViewer {
     clipParams: ClipParams,
     braceHeight: number,
     refit = false,
-    jig?: GeneratedObject
+    showcaseObjs?: GeneratedObject[]
   ) {
-    this.lastCinematic = { entries, clipParams, braceHeight, jig };
+    this.lastCinematic = { entries, clipParams, braceHeight, showcaseObjs };
     this.setLightingMode(true);
     this.clearGroup(this.plateGroup);
     this.clearGroup(this.contentGroup);
@@ -749,12 +766,21 @@ export class StudioViewer {
       }
     }
 
-    // 3. If Gluing Jig scope is active, showcase the 10x jig front-and-center on the battle mat
+    // 3. If Gluing Jig or Storage Tray/Lid scope is active, showcase it on the battle mat
     this.miniTokens = [];
-    if (jig) {
-      const grp = this.objectToGroup(jig);
-      grp.position.set(0, -24, 0.1 - jig.bounds.min[2]);
-      this.contentGroup.add(grp);
+    if (showcaseObjs && showcaseObjs.length > 0) {
+      const trayObj = showcaseObjs.find((o) => o.kind === 'storage-tray');
+      const lidObj = showcaseObjs.find((o) => o.kind === 'storage-lid');
+      for (const s of showcaseObjs) {
+        const grp = this.objectToGroup(s);
+        if (s === lidObj && trayObj) {
+          const trayH = trayObj.bounds.max[2] - trayObj.bounds.min[2];
+          grp.position.set(0, -22, 0.1 + trayH + 14 - s.bounds.min[2]);
+        } else {
+          grp.position.set(0, -22, 0.1 - s.bounds.min[2]);
+        }
+        this.contentGroup.add(grp);
+      }
     } else {
       // 4. Mount user's generated Mini Base Rings + beveled bases + 3D STL miniatures on the battle grid
       const ringEntries = entries.filter((e) => e.ring).slice(0, 8);

@@ -3,6 +3,7 @@ import { initManifold } from './cad/engine';
 import { loadFont, type LoadedFont } from './cad/text';
 import { generateMiniRing } from './cad/miniRing';
 import { generateClipBridge, generateClipGluingJig, generateDmClip } from './cad/dmClip';
+import { generateStorageLid, generateStorageTray } from './cad/storageTray';
 import { layoutOnPlates } from './cad/plateLayout';
 import { iconSvgMarkup } from './cad/icons';
 import { exportBambu3MF, triggerDownload } from './export/threemf';
@@ -984,17 +985,53 @@ class StudioApp {
     }, 90);
   }
 
+  private isAccessoryScope(scope = this.config.scope): boolean {
+    return (
+      scope === 'jig' ||
+      scope === 'storage-tray' ||
+      scope === 'storage-lid' ||
+      scope === 'storage-set'
+    );
+  }
+
+  private accessoryLabel(scope = this.config.scope): string {
+    if (scope === 'jig') return 'Gluing Jig (10×)';
+    if (scope === 'storage-tray') return 'Storage Tray (10 Pairs)';
+    if (scope === 'storage-lid') return 'Storage Lid (10 Pairs)';
+    if (scope === 'storage-set') return 'Storage Tray + Lid (10 Pairs)';
+    return '';
+  }
+
+  private generateAccessoryObjects(): GeneratedObject[] {
+    const scope = this.config.scope;
+    const out: GeneratedObject[] = [];
+    if (scope === 'jig') {
+      out.push(generateClipGluingJig(this.config.clip, 10));
+    } else if (scope === 'storage-tray') {
+      out.push(generateStorageTray(this.config.clip, this.config.ring, 5, 2));
+    } else if (scope === 'storage-lid') {
+      out.push(generateStorageLid(this.config.clip, this.config.ring, 5, 2));
+    } else if (scope === 'storage-set') {
+      out.push(
+        generateStorageTray(this.config.clip, this.config.ring, 5, 2),
+        generateStorageLid(this.config.clip, this.config.ring, 5, 2)
+      );
+    }
+    for (const obj of out) {
+      for (const part of obj.parts) {
+        part.colorHex = this.config.colors.body;
+      }
+    }
+    return out;
+  }
+
   private generateForItems(items: TrackerItem[]): GeneratedObject[] {
     if (!this.font) return [];
     const out: GeneratedObject[] = [];
     const scope = this.config.scope;
 
-    if (scope === 'jig') {
-      const jig = generateClipGluingJig(this.config.clip, 10);
-      for (const part of jig.parts) {
-        part.colorHex = this.config.colors.body;
-      }
-      return [jig];
+    if (this.isAccessoryScope(scope)) {
+      return this.generateAccessoryObjects();
     }
 
     for (const item of items) {
@@ -1048,7 +1085,8 @@ class StudioApp {
     if (!this.font) return;
     try {
       const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-      if (!selected && this.config.scope !== 'jig' && this.viewMode !== 'cinematic') {
+      const isAcc = this.isAccessoryScope();
+      if (!selected && !isAcc && this.viewMode !== 'cinematic') {
         this.viewer.showSingle([], this.clipPose, this.config.clip.clipGap, this.config.clip.legThickness, false);
         this.updateHud([], 0);
         return;
@@ -1058,22 +1096,16 @@ class StudioApp {
         const showcaseItems = this.pickCinematicItems(10);
         const entries: CinematicEntry[] = [];
         const allGenerated: GeneratedObject[] = [];
-        let jigObj: GeneratedObject | undefined;
-
-        if (this.config.scope === 'jig') {
-          jigObj = generateClipGluingJig(this.config.clip, 10);
-          for (const part of jigObj.parts) part.colorHex = this.config.colors.body;
-          allGenerated.push(jigObj);
-        }
+        const showcaseObjs = isAcc ? this.generateAccessoryObjects() : undefined;
+        if (showcaseObjs) allGenerated.push(...showcaseObjs);
 
         // Always render clips on the DM screen and rings on the board in cinematic view
-        // (unless scope is strictly rings-only or clips-only/bridges-only)
         const showRings = this.config.scope === 'both' || this.config.scope === 'rings';
         const showClips =
           this.config.scope === 'both' ||
           this.config.scope === 'clips' ||
           this.config.scope === 'bridges' ||
-          this.config.scope === 'jig';
+          isAcc;
 
         for (const item of showcaseItems) {
           const bodyHex = item.color ?? this.config.colors.body;
@@ -1108,12 +1140,11 @@ class StudioApp {
           this.config.clip,
           this.config.ring.braceHeight,
           refit,
-          jigObj
+          showcaseObjs
         );
-        const label =
-          this.config.scope === 'jig'
-            ? 'Tabletop · Gluing Jig (10×)'
-            : `Tabletop (${showcaseItems.length}/${this.items.length} shown)`;
+        const label = isAcc
+          ? `Tabletop · ${this.accessoryLabel()}`
+          : `Tabletop (${showcaseItems.length}/${this.items.length} shown)`;
         this.updateHud(allGenerated, 1, label);
       } else if (this.viewMode === 'single') {
         const objs = this.generateForItems(selected ? [selected] : []);
@@ -1124,7 +1155,7 @@ class StudioApp {
           this.config.clip.legThickness,
           refit
         );
-        this.updateHud(objs, 1, this.config.scope === 'jig' ? 'Gluing Jig (10×)' : selected!.label);
+        this.updateHud(objs, 1, isAcc ? this.accessoryLabel() : selected!.label);
       } else {
         const allObjs = this.generateForItems(this.items);
         const plates = layoutOnPlates(allObjs, this.config.plate);
@@ -1133,7 +1164,7 @@ class StudioApp {
         this.updateHud(
           flat,
           plates.length,
-          this.config.scope === 'jig' ? 'Gluing Jig (10×)' : `${this.items.length} items`
+          isAcc ? this.accessoryLabel() : `${this.items.length} items`
         );
       }
     } catch (err) {
@@ -1244,6 +1275,15 @@ class StudioApp {
     if (this.config.scope === 'jig') {
       return `DND-initiative-clip-gluing-jig-10x-${this.resolveColorName(this.config.colors.body)}.${ext}`;
     }
+    if (this.config.scope === 'storage-tray') {
+      return `DND-initiative-storage-tray-10x-${this.resolveColorName(this.config.colors.body)}.${ext}`;
+    }
+    if (this.config.scope === 'storage-lid') {
+      return `DND-initiative-storage-lid-10x-${this.resolveColorName(this.config.colors.body)}.${ext}`;
+    }
+    if (this.config.scope === 'storage-set') {
+      return `DND-initiative-storage-set-10x-${this.resolveColorName(this.config.colors.body)}.${ext}`;
+    }
 
     const typePart =
       this.config.scope === 'rings'
@@ -1293,7 +1333,8 @@ class StudioApp {
 
   private async exportSingle3MF() {
     const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-    if ((!selected && this.config.scope !== 'jig') || !this.font) return;
+    const isAcc = this.isAccessoryScope();
+    if ((!selected && !isAcc) || !this.font) return;
     const btn = document.getElementById('btn-export-single') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -1305,9 +1346,7 @@ class StudioApp {
         packed,
         this.config.colors,
         this.config.plate,
-        this.config.scope === 'jig'
-          ? 'D&D Clip Gluing Jig (10x)'
-          : `D&D Tracker ${selected!.label}`,
+        isAcc ? `D&D ${this.accessoryLabel()}` : `D&D Tracker ${selected!.label}`,
         this.config.finish
       );
       const fname = this.buildExportFilename(targetItems, '3mf');
@@ -1319,7 +1358,8 @@ class StudioApp {
   }
 
   private async exportBatch3MF() {
-    if ((this.items.length === 0 && this.config.scope !== 'jig') || !this.font) return;
+    const isAcc = this.isAccessoryScope();
+    if ((this.items.length === 0 && !isAcc) || !this.font) return;
     const btn = document.getElementById('btn-export-batch') as HTMLButtonElement;
     const orig = btn.textContent;
     btn.disabled = true;
@@ -1334,8 +1374,8 @@ class StudioApp {
         packed,
         this.config.colors,
         this.config.plate,
-        this.config.scope === 'jig'
-          ? 'D&D Clip Gluing Jig (10x)'
+        isAcc
+          ? `D&D ${this.accessoryLabel()}`
           : `D&D Trackers (${this.items.length} items)`,
         this.config.finish
       );
@@ -1353,7 +1393,8 @@ class StudioApp {
 
   private exportSingleSTL() {
     const selected = this.items.find((i) => i.id === this.selectedId) ?? this.items[0];
-    if ((!selected && this.config.scope !== 'jig') || !this.font) return;
+    const isAcc = this.isAccessoryScope();
+    if ((!selected && !isAcc) || !this.font) return;
     const targetItems = selected ? [selected] : [];
     const objs = this.generateForItems(targetItems);
     const plates = layoutOnPlates(objs, this.config.plate);

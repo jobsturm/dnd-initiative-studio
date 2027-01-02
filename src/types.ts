@@ -8,7 +8,15 @@ export type IconId =
   | 'star'
   | 'none';
 
-export type ExportScope = 'both' | 'rings' | 'clips' | 'bridges' | 'jig';
+export type ExportScope =
+  | 'both'
+  | 'rings'
+  | 'clips'
+  | 'bridges'
+  | 'jig'
+  | 'storage-tray'
+  | 'storage-lid'
+  | 'storage-set';
 export type ClipPrintStyle = 'two-part-flat' | 'one-piece-side';
 export type ClipColorMode = 'two-color' | 'three-color';
 export type ClipLayoutMode = 'auto' | 'number-icon' | 'icon-name';
@@ -278,7 +286,15 @@ export interface GeneratedPart {
 export interface GeneratedObject {
   id: string;
   name: string;
-  kind: 'ring' | 'clip-front' | 'clip-back' | 'clip-bridge' | 'clip-onepiece' | 'clip-jig';
+  kind:
+    | 'ring'
+    | 'clip-front'
+    | 'clip-back'
+    | 'clip-bridge'
+    | 'clip-onepiece'
+    | 'clip-jig'
+    | 'storage-tray'
+    | 'storage-lid';
   parts: GeneratedPart[];
   bounds: BoundingBox3D;
   /** Optional offset for assembled / exploded 3D preview only */

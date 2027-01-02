@@ -372,6 +372,9 @@ export function applyUrlParams(
   else if (scopeRaw === 'clips' || scopeRaw === 'clip') config.scope = 'clips';
   else if (scopeRaw === 'bridges' || scopeRaw === 'bridge') config.scope = 'bridges';
   else if (scopeRaw === 'jig' || scopeRaw === 'gluing-jig') config.scope = 'jig';
+  else if (scopeRaw === 'storage-tray' || scopeRaw === 'tray') config.scope = 'storage-tray';
+  else if (scopeRaw === 'storage-lid' || scopeRaw === 'lid') config.scope = 'storage-lid';
+  else if (scopeRaw === 'storage-set' || scopeRaw === 'storage') config.scope = 'storage-set';
 
   // Global size preset
   const sizeRaw = params.get('size');

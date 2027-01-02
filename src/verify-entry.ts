@@ -2,6 +2,7 @@ import { initManifold } from './cad/engine';
 import { parseFontBuffer } from './cad/text';
 import { generateMiniRing } from './cad/miniRing';
 import { generateClipGluingJig, generateDmClip } from './cad/dmClip';
+import { generateStorageLid, generateStorageTray } from './cad/storageTray';
 import { layoutOnPlates } from './cad/plateLayout';
 import { exportBambu3MF } from './export/threemf';
 import {
@@ -260,6 +261,16 @@ export async function runHeadlessVerification(fontBuf: ArrayBuffer, wasmPath: st
   if (!shareScreenUrl.includes('screenThickness=4') || !shareScreenUrl.includes('view=single')) {
     throw new Error(`Share URL missing screenThickness or view=single: ${shareScreenUrl}`);
   }
+  // Stackable Storage Tray & Lid (10 Pairs: Ring + Clip) verification
+  const tray10 = generateStorageTray(cfg.clip, cfg.ring, 5, 2);
+  const lid10 = generateStorageLid(cfg.clip, cfg.ring, 5, 2);
+  assertAllManifold([tray10, lid10], 'Stackable Storage Tray & Lid (10 Pairs)', checks);
+  assertNear(tray10.bounds.max[0] - tray10.bounds.min[0], 162.1, 0.2, 'Storage Tray X', checks);
+  assertNear(tray10.bounds.max[1] - tray10.bounds.min[1], 165.0, 0.5, 'Storage Tray Y', checks);
+  assertNear(tray10.bounds.max[2] - tray10.bounds.min[2], 21.2, 0.1, 'Storage Tray Z', checks);
+  assertNear(lid10.bounds.max[0] - lid10.bounds.min[0], tray10.bounds.max[0] - tray10.bounds.min[0], 0.05, 'Storage Lid X matches Tray X', checks);
+  assertNear(lid10.bounds.max[2] - lid10.bounds.min[2], 6.8, 0.1, 'Storage Lid Z', checks);
+
   checks.push('URL params: default viewMode=cinematic, scope=jig, and screenThickness=4.0 verified');
 
   checks.push('URL params: item=, items=, itemsJson=, global overrides, and buildShareUrl round-trip verified');
